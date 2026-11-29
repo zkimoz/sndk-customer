@@ -1341,6 +1341,8 @@ export default function App() {
         profile_id: user?.id ?? null,
         country: geo.country,
         city: geo.city,
+        platform: 'web',
+        current_page: page,
         last_seen_at: new Date().toISOString(),
       };
       if (inserted) {
@@ -1367,6 +1369,21 @@ export default function App() {
     const interval = setInterval(beat, 30000);
     return () => { cancelled = true; clearInterval(interval); };
   }, [user?.id]);
+
+  // Beats current_page immediately on every page change instead of waiting
+  // up to 30s for the next heartbeat — a plain update (not the full
+  // insert-once dance above), since by the time `page` can change the
+  // session row already exists. No-ops silently if it doesn't yet (very
+  // first render, before the effect above has created it).
+  useEffect(() => {
+    let sessionId;
+    try { sessionId = sessionStorage.getItem('sndk_session_id'); } catch { sessionId = null; }
+    if (!sessionId) return;
+    supabase.from('site_visits')
+      .update({ current_page: page, last_seen_at: new Date().toISOString() })
+      .eq('session_id', sessionId)
+      .then(() => {});
+  }, [page]);
 
   // Staff-shared signing link — waits for the initial session check
   // (authChecked) so an already-logged-in customer never sees a login

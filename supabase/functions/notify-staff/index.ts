@@ -13,7 +13,7 @@ const CUSTOMER_FROM_EMAIL = Deno.env.get("CUSTOMER_FROM_EMAIL") || "SNDK <norepl
 // opted in individually via notify_email in الموظفين.
 const DEPARTMENT_EMAILS = ["info@sndkqa.com", "workshop@sndkqa.com", "customerservice@sndkqa.com"];
 const STAFF_EVENTS = new Set(["quotation_approved", "new_booking", "payment_received", "payment_method_chosen", "part_request_created", "part_order_payment_method_chosen", "part_order_payment_received", "wallet_topup_received"]);
-const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder"]);
+const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started"]);
 
 // Short, Arabic-only push body per customer event — the subject line
 // already built above (bi(ar, en)) supplies the push title (its Arabic
@@ -31,6 +31,7 @@ const PUSH_BODY_AR: Record<string, string> = {
   part_order_invoice_ready: "الفاتورة الضريبية لطلب قطعة الغيار جاهزة",
   part_request_approval_reminder: "طلب قطعة الغيار لسه بانتظار موافقتك",
   review_reminder: "قيّم خدمتك الأخيرة معنا ⭐",
+  tracking_started: "تتبع سيارتك متاح الآن 🚗",
 };
 
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -87,20 +88,46 @@ serve(async (req) => {
       event, jobNumber, customerName, serviceLabel, carLabel, appointmentDate, appointmentTime,
       customerId, statusLabelAr, statusLabelEn, invoicePdfBase64, invoiceFilename,
       amountQAR, methodAr, methodEn, receiptUrl, requestNumber, reviewToken,
+      jobCardId, leg,
     } = await req.json();
 
     let recipients: string[] = [];
     let subject = "";
     let html = "";
+    let resolvedCustomerId = customerId;
+    let resolvedJobNumber = jobNumber;
 
     if (CUSTOMER_EVENTS.has(event)) {
-      // Only sndk-admin ever legitimately targets a customerId (every real
-      // customer-app call site below only fires STAFF_EVENTS, with no
-      // customerId in the body at all) — without this, any logged-in
-      // customer could call this function directly with an arbitrary
-      // customerId and get an officially-branded "payment received"/"job
-      // closed"/etc. email + push sent to any other customer.
-      if (!(await isServiceRoleCaller(req))) {
+      if (event === "tracking_started") {
+        // Fired straight from a DB trigger (job_cards' pickup/return_
+        // tracking_active flipping on), authenticated with only the public
+        // anon key — it can't present a service-role credential the way
+        // sndk-admin's calls do, so instead of trusting a caller-supplied
+        // customerId (which isServiceRoleCaller exists to guard against),
+        // this event resolves the real customer by looking up the job card
+        // itself server-side. Worst case if someone calls this directly
+        // with an arbitrary real jobCardId: that job's own customer gets an
+        // extra harmless "tracking available" push — no data exposure, no
+        // financial action, unlike every other event in this set.
+        const { data: jc } = await supabase
+          .from("job_cards")
+          .select("job_number, appointment:appointments(profile_id)")
+          .eq("id", jobCardId)
+          .maybeSingle();
+        resolvedCustomerId = (jc?.appointment as { profile_id?: string } | null)?.profile_id;
+        resolvedJobNumber = jc?.job_number;
+        if (!resolvedCustomerId) {
+          return new Response(JSON.stringify({ sent: 0 }), {
+            headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+          });
+        }
+      } else if (!(await isServiceRoleCaller(req))) {
+        // Only sndk-admin ever legitimately targets a customerId (every
+        // real customer-app call site below only fires STAFF_EVENTS, with
+        // no customerId in the body at all) — without this, any logged-in
+        // customer could call this function directly with an arbitrary
+        // customerId and get an officially-branded "payment received"/"job
+        // closed"/etc. email + push sent to any other customer.
         return new Response(JSON.stringify({ error: "forbidden" }), {
           status: 403,
           headers: { "Content-Type": "application/json", ...CORS_HEADERS },
@@ -109,7 +136,7 @@ serve(async (req) => {
       const { data: cust } = await supabase
         .from("profiles")
         .select("email, full_name, push_notifications_enabled")
-        .eq("id", customerId)
+        .eq("id", resolvedCustomerId)
         .maybeSingle();
       if (cust?.email) recipients = [cust.email];
       const name = cust?.full_name || customerName || "عميلنا العزيز / Dear Customer";
@@ -210,6 +237,12 @@ serve(async (req) => {
           [bi("العميل", "Customer"), name],
           [bi("رقم أمر الشغل", "Job Number"), jobNumber],
         ], `<a href="${reviewUrl}" target="_blank" style="color:#8A1538;font-weight:700">${bi("قيّم خدمتك الآن", "Rate your service now")}</a>`);
+      } else if (event === "tracking_started") {
+        subject = bi(`🚗 تتبع سيارتك متاح الآن — ${resolvedJobNumber || ""}`, `Your car's tracking is now available — ${resolvedJobNumber || ""}`);
+        html = wrap(bi("تتبع سيارتك متاح الآن", "Your Car's Tracking Is Now Available"), [
+          [bi("العميل", "Customer"), name],
+          [bi("رقم أمر الشغل", "Job Number"), resolvedJobNumber],
+        ], bi("افتح تطبيق سندك لمتابعة موقع سيارتك على الخريطة لحظة بلحظة.", "Open the SNDK app to follow your car's location on the map in real time."));
       }
 
       // A real push (web + mobile) alongside every one of these emails —
@@ -219,9 +252,9 @@ serve(async (req) => {
       // covers all of them at once, and never again silently misses a newer
       // event the way the email side itself just did. Never awaited/thrown —
       // a push failure must never affect whether the email above sends.
-      if (customerId && PUSH_BODY_AR[event] && cust?.push_notifications_enabled !== false) {
+      if (resolvedCustomerId && PUSH_BODY_AR[event] && cust?.push_notifications_enabled !== false) {
         const pushTitle = subject.split(" / ")[0] || "سندك";
-        sendPushToUser(supabase, customerId, pushTitle, PUSH_BODY_AR[event]).catch(() => {});
+        sendPushToUser(supabase, resolvedCustomerId, pushTitle, PUSH_BODY_AR[event]).catch(() => {});
       }
     } else if (STAFF_EVENTS.has(event)) {
       const { data: staffList } = await supabase
