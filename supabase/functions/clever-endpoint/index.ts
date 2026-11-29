@@ -88,7 +88,7 @@ serve(async (req) => {
       event, jobNumber, customerName, serviceLabel, carLabel, appointmentDate, appointmentTime,
       customerId, statusLabelAr, statusLabelEn, invoicePdfBase64, invoiceFilename,
       amountQAR, methodAr, methodEn, receiptUrl, requestNumber, reviewToken,
-      jobCardId, leg,
+      jobCardId, leg, country, city, platform,
     } = await req.json();
 
     let recipients: string[] = [];
@@ -256,6 +256,26 @@ serve(async (req) => {
         const pushTitle = subject.split(" / ")[0] || "سندك";
         sendPushToUser(supabase, resolvedCustomerId, pushTitle, PUSH_BODY_AR[event]).catch(() => {});
       }
+    } else if (event === "visitor_arrived") {
+      // Push-only, no email — unlike every other STAFF_EVENTS entry, this
+      // one can fire dozens of times a day, so it only ever reaches staff
+      // who explicitly opted in (notify_visitor_alerts, set per-person in
+      // Users > Visitor Alerts), never the whole department inbox list.
+      const { data: optedIn } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("notify_visitor_alerts", true);
+      const where = [country, city].filter(Boolean).join(" · ") || "غير معروف";
+      const platformLabel = platform === "app" ? "تطبيق" : "الموقع";
+      const body = `زائر جديد على ${platformLabel} — ${where}`;
+      await Promise.all(
+        (optedIn || []).map((s: { id: string }) =>
+          sendPushToUser(supabase, s.id, "👀 زائر جديد", body).catch(() => {}),
+        ),
+      );
+      return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
+        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      });
     } else if (STAFF_EVENTS.has(event)) {
       const { data: staffList } = await supabase
         .from("profiles")
