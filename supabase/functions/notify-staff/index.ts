@@ -276,6 +276,33 @@ serve(async (req) => {
       return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
         headers: { "Content-Type": "application/json", ...CORS_HEADERS },
       });
+    } else if (event === "delivery_assigned") {
+      // Push-only — resolves the driver straight from the job card itself
+      // (same reasoning as tracking_started: this anon-key-authenticated
+      // trigger call can't present a service-role credential, so it can't
+      // be trusted to say who the driver is; worst case here is a harmless
+      // "you've been assigned" ping to whoever a real jobCardId+leg says).
+      const { data: jc } = await supabase
+        .from("job_cards")
+        .select("job_number, pickup_driver_id, return_driver_id")
+        .eq("id", jobCardId)
+        .maybeSingle();
+      const driverId = leg === "pickup" ? jc?.pickup_driver_id : jc?.return_driver_id;
+      if (!driverId) {
+        return new Response(JSON.stringify({ sent: 0 }), {
+          headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+        });
+      }
+      const legLabel = leg === "pickup" ? "رحلة ذهاب" : "رحلة عودة";
+      const sent = await sendPushToUser(
+        supabase,
+        driverId,
+        "🚗 توصيلة جديدة",
+        `اتعينت عليك ${legLabel} — ${jc?.job_number || ""}`,
+      ).catch(() => ({ sent: 0 }));
+      return new Response(JSON.stringify(sent), {
+        headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+      });
     } else if (STAFF_EVENTS.has(event)) {
       const { data: staffList } = await supabase
         .from("profiles")
