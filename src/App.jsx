@@ -1151,6 +1151,48 @@ function detectDefaultLang() {
   return browserLang.startsWith('ar') ? 'ar' : 'en';
 }
 
+// A thin top banner offering the native app — shown only on a phone (real
+// OS sniffing, not a CSS breakpoint, since this same layout already adapts
+// to viewport width for its own desktop-sidebar/mobile-nav split) and
+// pointed at whichever store that OS actually has. Desktop gets nothing:
+// there's no SNDK desktop app to offer it. Dismissing it is remembered per
+// browser (localStorage), same as every other "don't ask again" preference
+// in this app.
+function SmartAppBanner({ isRtl }) {
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem('sndk_app_banner_dismissed') === '1'; } catch { return false; }
+  });
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  if (dismissed || (!isAndroid && !isIOS)) return null;
+  const storeUrl = isAndroid
+    ? 'https://play.google.com/store/apps/details?id=com.sndk.customer'
+    : 'https://apps.apple.com/qa/app/sndk-%D8%B3%D9%86%D8%AF%D9%83/id6815413803';
+  const dismiss = () => {
+    setDismissed(true);
+    try { localStorage.setItem('sndk_app_banner_dismissed', '1'); } catch { /* fine, just won't persist */ }
+  };
+  return (
+    <div className="fixed top-0 inset-x-0 z-[110] flex items-center gap-3 px-4 py-2.5" style={{ background:'#8A1538' }}>
+      <img src="/favicon-512.png" alt="" className="w-9 h-9 rounded-xl flex-shrink-0" />
+      <div className="flex-1 min-w-0">
+        <p className="text-[13px] font-black text-white leading-tight">SNDK</p>
+        <p className="text-[11px] text-white/80 leading-tight">
+          {isRtl ? 'حمّل تطبيق سندك لتجربة أسرع وأسهل' : 'Get the SNDK app for a faster, easier experience'}
+        </p>
+      </div>
+      <a href={storeUrl} target="_blank" rel="noopener noreferrer"
+        className="flex-shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-black" style={{ background:'#D4AF37', color:'#1e293b' }}>
+        {isRtl ? 'فتح' : 'Open'}
+      </a>
+      <button onClick={dismiss} className="flex-shrink-0 text-white/70 hover:text-white" aria-label={isRtl ? 'إغلاق' : 'Close'}>
+        <X size={16}/>
+      </button>
+    </div>
+  );
+}
+
 // ── APP ────────────────────────────────────────────────────────────────
 export default function App() {
   const [lang, setLang]         = useState(detectDefaultLang);
@@ -1202,6 +1244,11 @@ export default function App() {
   // initial session restore finishes.
   const [deepLinkJobNumber, setDeepLinkJobNumber] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  // A friend's referral invite link (https://sndkqa.com/invite/<CODE>,
+  // see vercel.json's rewrite for that path) — opens straight into sign-up
+  // with the code already filled in, only for a guest (an already-logged-in
+  // customer has no use for someone else's referral code).
+  const [deepLinkReferralCode, setDeepLinkReferralCode] = useState(null);
   // A staff-shared parts-quote link (?po=<share_token>) — unlike ?jc= above,
   // this one does NOT wait for authChecked or require login: it's a public,
   // read-only preview (see part-order-public), the same sensitivity as a
@@ -1401,6 +1448,20 @@ export default function App() {
     // user is read deliberately without being a dep — this must only run once
     // per authChecked flip, not re-run (and re-open the signin modal) every
     // time user changes afterward.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authChecked]);
+
+  // Referral invite link (/invite/<CODE>) — waits for authChecked for the
+  // same reason ?jc= does: an already-logged-in customer should never see
+  // the sign-up modal flash open with someone else's code.
+  useEffect(() => {
+    if (!authChecked || user) return;
+    const match = window.location.pathname.match(/\/invite\/([^/?#]+)/i);
+    if (!match) return;
+    window.history.replaceState(null, '', '/');
+    setDeepLinkReferralCode(match[1].toUpperCase());
+    setAuthModal('signup');
+    setMenuOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authChecked]);
 
@@ -1733,6 +1794,7 @@ export default function App() {
 
   return (
     <div dir={isRtl?'rtl':'ltr'} className="font-cairo" style={{ minHeight:'100vh', background:C.bg, color:C.text }}>
+      <SmartAppBanner isRtl={isRtl}/>
       {emailConfirmedBanner && (
         <div className="fixed top-0 inset-x-0 z-[100] flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold text-white"
           style={{ background:'#16a34a' }}>
@@ -2106,7 +2168,7 @@ export default function App() {
 
       {authModal && (
         <AuthModal mode={authModal} setMode={setAuthModal} tr={tr} isRtl={isRtl}
-          reason={authReason} onSuccess={handleAuthSuccess}/>
+          reason={authReason} onSuccess={handleAuthSuccess} initialReferralCode={deepLinkReferralCode}/>
       )}
       {showNewPassword && (
         <NewPasswordModal tr={tr} isRtl={isRtl} onClose={() => setShowNewPassword(false)}/>
@@ -9229,9 +9291,13 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
   const shareReferralCode = async () => {
     const code = await ensureReferralCode();
     if (!code) return;
+    // One link carries the code itself — opens straight into the app (if
+    // installed, via Universal/App Links) or the website's own sign-up
+    // pre-filled, instead of asking the friend to retype the code.
+    const inviteLink = `https://sndkqa.com/invite/${code}`;
     const message = isRtl
-      ? `جرّب سندك لصيانة سيارتك! استخدم كود الدعوة ${code} حتى يحصل كل منّا على رصيد ${referralBonusPct}% في محفظته بعد أول خدمة. حمّل التطبيق: https://sndkqa.com`
-      : `Try SNDK for your car service! Use referral code ${code} so we each get ${referralBonusPct}% wallet credit after your first service. Get the app: https://sndkqa.com`;
+      ? `جرّب سندك لصيانة سيارتك! استخدم كود الدعوة ${code} حتى يحصل كل منّا على رصيد ${referralBonusPct}% في محفظته بعد أول خدمة: ${inviteLink}`
+      : `Try SNDK for your car service! Use referral code ${code} so we each get ${referralBonusPct}% wallet credit after your first service: ${inviteLink}`;
     if (navigator.share) {
       navigator.share({ text: message }).catch(() => {});
     } else {
@@ -11881,7 +11947,7 @@ function MobNavItem({ icon:Icon, label, active, onClick, badge }) {
 }
 
 // ── AUTH MODAL ─────────────────────────────────────────────────────────
-function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess }) {
+function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferralCode }) {
   const [email, setEmail]         = useState(() => localStorage.getItem('sndk_saved_email') || '');
   // "Remember me" only remembers the email (a low-risk convenience) — the
   // password never gets persisted in plaintext client-side; Supabase's own
@@ -11892,7 +11958,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess }) {
   const [rememberMe, setRememberMe] = useState(() => !!localStorage.getItem('sndk_saved_email'));
   const [fullName, setFullName]   = useState('');
   const [phone, setPhone]         = useState('');
-  const [referralCodeInput, setReferralCodeInput] = useState('');
+  const [referralCodeInput, setReferralCodeInput] = useState(initialReferralCode || '');
   const [referralBonusPct, setReferralBonusPct] = useState(10);
   useEffect(() => {
     supabase.from('referral_settings').select('bonus_percentage').eq('id', true).maybeSingle()

@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appID": "526U8VUYSN.com.sndk.customer",
+        "paths": ["/invite/*"]
+      }
+    ]
+  }
+}
