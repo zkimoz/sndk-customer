@@ -1173,6 +1173,24 @@ function SmartAppBanner({ isRtl }) {
     setDismissed(true);
     try { localStorage.setItem('sndk_app_banner_dismissed', '1'); } catch { /* fine, just won't persist */ }
   };
+  // Tries the app's own custom URL scheme first (already registered on both
+  // platforms for the password-reset deep link — reused here bare, with no
+  // recognized path, which the app's Linking handler just silently ignores,
+  // so it opens to whatever screen it's already on). If nothing intercepts
+  // it within a beat, the tab is still here and still visible, so this
+  // falls back to the store listing instead of leaving the customer stuck
+  // on a blank/error page.
+  const openOrInstall = () => {
+    const fallback = setTimeout(() => { window.location.href = storeUrl; }, 1500);
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimeout(fallback);
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.location.href = 'sndkcustomer://open';
+  };
   return (
     <div className="fixed top-0 inset-x-0 z-[110] flex items-center gap-3 px-4 py-2.5" style={{ background:'#8A1538' }}>
       <img src="/favicon-512.png" alt="" className="w-9 h-9 rounded-xl flex-shrink-0" />
@@ -1182,10 +1200,10 @@ function SmartAppBanner({ isRtl }) {
           {isRtl ? 'حمّل تطبيق سندك لتجربة أسرع وأسهل' : 'Get the SNDK app for a faster, easier experience'}
         </p>
       </div>
-      <a href={storeUrl} target="_blank" rel="noopener noreferrer"
+      <button onClick={openOrInstall}
         className="flex-shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-black" style={{ background:'#D4AF37', color:'#1e293b' }}>
         {isRtl ? 'فتح' : 'Open'}
-      </a>
+      </button>
       <button onClick={dismiss} className="flex-shrink-0 text-white/70 hover:text-white" aria-label={isRtl ? 'إغلاق' : 'Close'}>
         <X size={16}/>
       </button>
