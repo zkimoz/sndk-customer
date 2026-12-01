@@ -13,7 +13,7 @@ const CUSTOMER_FROM_EMAIL = Deno.env.get("CUSTOMER_FROM_EMAIL") || "SNDK <norepl
 // opted in individually via notify_email in الموظفين.
 const DEPARTMENT_EMAILS = ["info@sndkqa.com", "workshop@sndkqa.com", "customerservice@sndkqa.com"];
 const STAFF_EVENTS = new Set(["quotation_approved", "new_booking", "payment_received", "payment_method_chosen", "part_request_created", "part_order_payment_method_chosen", "part_order_payment_received", "wallet_topup_received"]);
-const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started"]);
+const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started", "request_cancelled"]);
 
 // Short, Arabic-only push body per customer event — the subject line
 // already built above (bi(ar, en)) supplies the push title (its Arabic
@@ -32,6 +32,7 @@ const PUSH_BODY_AR: Record<string, string> = {
   part_request_approval_reminder: "طلب قطعة الغيار لسه بانتظار موافقتك",
   review_reminder: "قيّم خدمتك الأخيرة معنا ⭐",
   tracking_started: "تتبع سيارتك متاح الآن 🚗",
+  request_cancelled: "تم إلغاء طلبك",
 };
 
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -243,6 +244,23 @@ serve(async (req) => {
           [bi("العميل", "Customer"), name],
           [bi("رقم أمر الشغل", "Job Number"), resolvedJobNumber],
         ], bi("افتح تطبيق سندك لمتابعة موقع سيارتك على الخريطة لحظة بلحظة.", "Open the SNDK app to follow your car's location on the map in real time."));
+      } else if (event === "request_cancelled") {
+        // One generic event for every kind of cancellation (an appointment
+        // before it ever became a job card, a job card rejected & closed, or
+        // a spare-parts request) — whichever reference the caller actually
+        // has (jobNumber / requestNumber / the appointment's own date+time)
+        // is shown, so this never needs a per-source variant.
+        const refLabel = jobNumber
+          ? bi("رقم أمر الشغل", "Job Number")
+          : requestNumber
+          ? bi("رقم الطلب", "Request Number")
+          : bi("الموعد", "Appointment");
+        const refValue = jobNumber || requestNumber || (appointmentDate ? `${appointmentDate} ${appointmentTime || ""}`.trim() : "—");
+        subject = bi("❌ تم إلغاء طلبك", "Your request was cancelled");
+        html = wrap(bi("تم إلغاء طلبك", "Your Request Was Cancelled"), [
+          [bi("العميل", "Customer"), name],
+          [refLabel, refValue],
+        ], bi("لو عندك أي استفسار، تقدر تتواصل معنا في أي وقت.", "If you have any questions, feel free to reach out to us anytime."));
       }
 
       // A real push (web + mobile) alongside every one of these emails —
