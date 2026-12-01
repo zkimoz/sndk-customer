@@ -11893,6 +11893,11 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess }) {
   const [fullName, setFullName]   = useState('');
   const [phone, setPhone]         = useState('');
   const [referralCodeInput, setReferralCodeInput] = useState('');
+  const [referralBonusPct, setReferralBonusPct] = useState(10);
+  useEffect(() => {
+    supabase.from('referral_settings').select('bonus_percentage').eq('id', true).maybeSingle()
+      .then(({ data }) => { if (data) setReferralBonusPct(Number(data.bonus_percentage)); });
+  }, []);
   const [loading, setLoading]     = useState(false);
   const [error, setError]         = useState('');
   const [done, setDone]           = useState(false);
@@ -12123,6 +12128,13 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess }) {
                   <input type="text" value={referralCodeInput} onChange={e=>setReferralCodeInput(e.target.value.toUpperCase())} placeholder={isRtl?'لو حد دعاك لسندك':'If a friend invited you to SNDK'}
                     className={C.inputCls} style={inp} dir="ltr"
                     onFocus={e=>e.target.style.borderColor='#722F37'} onBlur={e=>e.target.style.borderColor=C.border}/>
+                  {!!referralCodeInput.trim() && (
+                    <p className="text-xs font-bold mt-1.5" style={{ color:'#D4AF37' }}>
+                      {isRtl
+                        ? `🎁 هذا الكود هدية من صديقك — استخدمه وتاخد رصيد ${referralBonusPct}% في محفظتك بعد أول خدمة`
+                        : `🎁 This code is a gift from your friend — use it to get ${referralBonusPct}% wallet credit after your first service`}
+                    </p>
+                  )}
                 </div>
               </>
             )}
