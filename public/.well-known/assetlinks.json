@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sndk.customer",
+      "sha256_cert_fingerprints": [
+        "68:6F:B5:CD:1A:3C:2B:52:40:F5:54:9E:77:BF:C0:7F:9C:71:81:4A:2E:45:09:24:69:33:7E:AE:3F:F1:02:97"
+      ]
+    }
+  }
+]
