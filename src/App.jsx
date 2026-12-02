@@ -5794,6 +5794,15 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
     const match = partOrders.find(po => po.request_number === highlightRequestNumber);
     if (match) { setViewPartOrder(match); partOrderOpenedRef.current = true; }
   }, [highlightRequestNumber, partOrders]);
+  // viewPartOrder is a snapshot taken at the moment it was opened — without
+  // this, a staff-side tracking_stage/status change while the modal is
+  // already open would only show up the next time it's reopened, same gap
+  // the mobile app's own live subscription just closed.
+  useEffect(() => {
+    if (!viewPartOrder) return;
+    const fresh = partOrders.find(po => po.id === viewPartOrder.id);
+    if (fresh && fresh !== viewPartOrder) setViewPartOrder(fresh);
+  }, [partOrders, viewPartOrder]);
   const [serviceSelections, setServiceSelections] = useState({}); // { [orderId]: { [serviceKey]: boolean } }
   // Collapsed by default once a service is approved — only its priority,
   // title and final price show until this is toggled open, so an order with
