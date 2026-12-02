@@ -4,7 +4,7 @@ import { useJsApiLoader, GoogleMap, Marker, Polyline } from '@react-google-maps/
 import {
   Settings, Search, ShieldCheck, PackageSearch, Sparkles, Car, Cog, Droplets,
   CheckCircle2, Loader2, Globe, Bell, Home, Plus, Phone,
-  Menu, X, ChevronLeft, ChevronRight, ChevronDown, User, Calendar,
+  Menu, X, ChevronLeft, ChevronRight, ChevronDown, User, Calendar, CalendarPlus,
   Wrench, ArrowRight, Lock, LogOut, MapPin, Mail,
   ClipboardList, Package, ShoppingCart, Trash2, Upload, FileImage, Pencil, Check,
   Sun, Moon, Eye, EyeOff, PlayCircle, Wallet, AlertCircle, Download, HelpCircle, CreditCard, Star,
@@ -2018,7 +2018,7 @@ export default function App() {
             {page==='booking' && step===2 && <DetailsStep {...shared} prevStep={()=>setPage('home')}/>}
             {page==='booking' && step===3 && <ScheduleStep {...shared} prevStep={()=>setStep(2)}/>}
             {page==='booking' && step===4 && <ReviewStep   {...shared} prevStep={()=>setStep(formData.isQuoteOnly ? 2 : 3)} loading={loading} setLoading={setLoading}/>}
-            {page==='booking' && step===5 && <SuccessStep  tr={tr} isRtl={isRtl} name={formData.name} isQuoteOnly={formData.isQuoteOnly} resetAll={()=>{ resetForm(); clearCart(); setPage('home'); setStep(1); }} goOrders={()=>{ resetForm(); clearCart(); setStep(1); goOrders(); }}/>}
+            {page==='booking' && step===5 && <SuccessStep  tr={tr} isRtl={isRtl} name={formData.name} isQuoteOnly={formData.isQuoteOnly} date={formData.date} timeKey={formData.timeKey} resetAll={()=>{ resetForm(); clearCart(); setPage('home'); setStep(1); }} goOrders={()=>{ resetForm(); clearCart(); setStep(1); goOrders(); }}/>}
           </main>
 
           {/* Mobile Bottom Nav — matches the app's floating rounded glass
@@ -11895,7 +11895,16 @@ function ReviewStep({ lang, tr, formData, setStep, prevStep, loading, setLoading
 }
 
 // ── STEP 5 · SUCCESS ──────────────────────────────────────────────────
-function SuccessStep({ tr, isRtl, name, isQuoteOnly, resetAll, goOrders }) {
+function SuccessStep({ tr, isRtl, name, isQuoteOnly, date, timeKey, resetAll, goOrders }) {
+  // No fixed appointment slot for a quote-only request — nothing to add to
+  // a calendar for that case.
+  const calendarUrl = (!isQuoteOnly && date && timeKey)
+    ? `https://www.sndkqa.com/api/calendar-event.ics?${new URLSearchParams({
+        title: isRtl ? 'موعد سندك لصيانة السيارة' : 'SNDK Car Service Appointment',
+        date, time: timeKey, durationMinutes: '60',
+        location: isRtl ? 'سندك - قطر' : 'SNDK - Qatar',
+      }).toString()}`
+    : null;
   return (
     <div className="flex flex-col items-center justify-center min-h-[65vh] text-center p-8 space-y-6">
       <div className="w-24 h-24 rounded-full flex items-center justify-center" style={{ background:`${C.gold}15`, border:`1px solid ${C.gold}35`, boxShadow:`0 0 50px ${C.gold}20` }}>
@@ -11910,6 +11919,12 @@ function SuccessStep({ tr, isRtl, name, isQuoteOnly, resetAll, goOrders }) {
           {isQuoteOnly ? (isRtl?'سنراجع طلبك ونبعتلك عرض السعر قريباً.':"We'll review your request and send you a quotation soon.") : tr.successMsg}
         </p>
       </div>
+      {calendarUrl && (
+        <a href={calendarUrl} className="w-full max-w-xs py-3.5 rounded-xl font-black transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+          style={{ border:`1.5px solid ${C.gold}`, color:C.gold }}>
+          <CalendarPlus size={18}/>{isRtl ? 'إضافة الموعد للتقويم' : 'Add to Calendar'}
+        </a>
+      )}
       <button onClick={goOrders} className="w-full max-w-xs py-4 rounded-xl font-black transition-all active:scale-[0.98]" style={{ background:C.gold, color:C.btnTxt, boxShadow:`0 0 28px ${C.gold}50` }}>
         {tr.navOrders}
       </button>
