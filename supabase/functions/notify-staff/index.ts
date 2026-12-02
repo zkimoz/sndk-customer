@@ -329,6 +329,30 @@ serve(async (req) => {
         .not("email", "is", null);
       recipients = [...new Set([...DEPARTMENT_EMAILS, ...(staffList || []).map((s: { email: string }) => s.email)])];
 
+      // Opt-in push to SNDK Pocket (Profile → "إشعارات الشغل"), alongside
+      // the emails. Awaited (an un-awaited promise can be cut off once the
+      // function returns) but every failure is swallowed, so it never
+      // stops the emails below.
+      const ref = jobNumber || requestNumber || "";
+      const staffPush: Record<string, [string, string]> = {
+        new_booking: ["📅 حجز جديد", `${customerName || "عميل"} حجز موعد${appointmentDate ? ` — ${appointmentDate}` : ""}`],
+        quotation_approved: ["✅ موافقة على عرض السعر", `${customerName || "العميل"} وافق — ${ref}`],
+        payment_received: ["💰 دفعة جديدة", `${amountQAR != null ? `${amountQAR} ر.ق — ` : ""}${ref}`],
+        payment_method_chosen: ["🧾 اختيار طريقة دفع", `بانتظار التحصيل — ${ref}`],
+        part_request_created: ["🔩 طلب قطعة غيار جديد", ref],
+        part_order_payment_method_chosen: ["🧾 اختيار طريقة دفع لقطعة غيار", `بانتظار التحصيل — ${ref}`],
+        part_order_payment_received: ["💰 دفعة قطعة غيار", `${amountQAR != null ? `${amountQAR} ر.ق — ` : ""}${ref}`],
+        wallet_topup_received: ["💳 شحن محفظة", `${customerName || "عميل"}${amountQAR != null ? ` — ${amountQAR} ر.ق` : ""}`],
+      };
+      const push = staffPush[event];
+      if (push) {
+        try {
+          const { data: optedIn } = await supabase.from("profiles").select("id").eq("notify_staff_push", true);
+          await Promise.all((optedIn || []).map((s: { id: string }) =>
+            sendPushToUser(supabase, s.id, push[0], push[1]).catch(() => {})));
+        } catch { /* push is best-effort */ }
+      }
+
       if (event === "quotation_approved") {
         subject = bi(`✅ العميل ${customerName || ""} وافق على عرض السعر — ${jobNumber || ""}`, `Customer approved the quotation — ${jobNumber || ""}`);
         html = wrap(bi("تمت موافقة العميل على عرض السعر", "Customer Approved the Quotation"), [
