@@ -1262,7 +1262,7 @@ export default function App() {
   // initial session restore finishes.
   const [deepLinkJobNumber, setDeepLinkJobNumber] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
-  // A friend's referral invite link (https://sndkqa.com/invite/<CODE>,
+  // A friend's referral invite link (https://www.sndkqa.com/invite/<CODE>,
   // see vercel.json's rewrite for that path) — opens straight into sign-up
   // with the code already filled in, only for a guest (an already-logged-in
   // customer has no use for someone else's referral code).
