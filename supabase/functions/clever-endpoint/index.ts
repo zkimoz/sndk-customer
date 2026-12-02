@@ -272,7 +272,15 @@ serve(async (req) => {
       // a push failure must never affect whether the email above sends.
       if (resolvedCustomerId && PUSH_BODY_AR[event] && cust?.push_notifications_enabled !== false) {
         const pushTitle = subject.split(" / ")[0] || "سندك";
-        sendPushToUser(supabase, resolvedCustomerId, pushTitle, PUSH_BODY_AR[event]).catch(() => {});
+        // Where tapping it lands — the website's own deep links (?jc= job
+        // card, ?pr= parts request, ?review=), which the customer app parses too.
+        const isPartEvent = event.startsWith("part_") || (!resolvedJobNumber && !!requestNumber);
+        const pushUrl =
+          event === "review_reminder" && reviewToken ? `/?review=${encodeURIComponent(reviewToken)}`
+          : isPartEvent && requestNumber ? `/?pr=${encodeURIComponent(requestNumber)}`
+          : resolvedJobNumber ? `/?jc=${encodeURIComponent(resolvedJobNumber)}`
+          : "/";
+        sendPushToUser(supabase, resolvedCustomerId, pushTitle, PUSH_BODY_AR[event], pushUrl).catch(() => {});
       }
     } else if (event === "visitor_arrived") {
       // Push-only, no email — unlike every other STAFF_EVENTS entry, this
@@ -288,7 +296,7 @@ serve(async (req) => {
       const body = `زائر جديد على ${platformLabel} — ${where}`;
       await Promise.all(
         (optedIn || []).map((s: { id: string }) =>
-          sendPushToUser(supabase, s.id, "👀 زائر جديد", body, undefined, "pocket").catch(() => {}),
+          sendPushToUser(supabase, s.id, "👀 زائر جديد", body, "pocket://visitors", "pocket").catch(() => {}),
         ),
       );
       return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
@@ -317,7 +325,7 @@ serve(async (req) => {
         driverId,
         "🚗 توصيلة جديدة",
         `اتعينت عليك ${legLabel} — ${jc?.job_number || ""}`,
-        undefined,
+        `pocket://jobcard/${jobCardId}`,
         "pocket",
       ).catch(() => ({ sent: 0 }));
       return new Response(JSON.stringify(sent), {
@@ -346,12 +354,18 @@ serve(async (req) => {
         part_order_payment_received: ["💰 دفعة قطعة غيار", `${amountQAR != null ? `${amountQAR} ر.ق — ` : ""}${ref}`],
         wallet_topup_received: ["💳 شحن محفظة", `${customerName || "عميل"}${amountQAR != null ? ` — ${amountQAR} ر.ق` : ""}`],
       };
+      // Where tapping the notification lands in SNDK Pocket.
+      const pushUrl =
+        event === "new_booking" ? "pocket://appointments"
+        : event.startsWith("part_") && requestNumber ? `pocket://part/${encodeURIComponent(requestNumber)}`
+        : jobNumber ? `pocket://job/${encodeURIComponent(jobNumber)}`
+        : undefined;
       const push = staffPush[event];
       if (push) {
         try {
           const { data: optedIn } = await supabase.from("profiles").select("id").eq("notify_staff_push", true);
           await Promise.all((optedIn || []).map((s: { id: string }) =>
-            sendPushToUser(supabase, s.id, push[0], push[1], undefined, "pocket").catch(() => {})));
+            sendPushToUser(supabase, s.id, push[0], push[1], pushUrl, "pocket").catch(() => {})));
         } catch { /* push is best-effort */ }
       }
 

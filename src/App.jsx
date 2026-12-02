@@ -1469,6 +1469,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authChecked]);
 
+  // Spare-part request link (?pr=<request_number>) — what a push
+  // notification about a parts request opens; same auth wait as ?jc=.
+  useEffect(() => {
+    if (!authChecked) return;
+    const pr = new URLSearchParams(window.location.search).get('pr');
+    if (!pr) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    setHighlightRequestNumber(pr);
+    setPage('orders');
+    setMenuOpen(false);
+    if (!user) setAuthModal('signin');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authChecked]);
+
   // Referral invite link (/invite/<CODE>) — waits for authChecked for the
   // same reason ?jc= does: an already-logged-in customer should never see
   // the sign-up modal flash open with someone else's code.
