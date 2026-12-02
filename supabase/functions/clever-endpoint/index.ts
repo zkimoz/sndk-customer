@@ -288,7 +288,7 @@ serve(async (req) => {
       const body = `زائر جديد على ${platformLabel} — ${where}`;
       await Promise.all(
         (optedIn || []).map((s: { id: string }) =>
-          sendPushToUser(supabase, s.id, "👀 زائر جديد", body).catch(() => {}),
+          sendPushToUser(supabase, s.id, "👀 زائر جديد", body, undefined, "pocket").catch(() => {}),
         ),
       );
       return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
@@ -317,6 +317,8 @@ serve(async (req) => {
         driverId,
         "🚗 توصيلة جديدة",
         `اتعينت عليك ${legLabel} — ${jc?.job_number || ""}`,
+        undefined,
+        "pocket",
       ).catch(() => ({ sent: 0 }));
       return new Response(JSON.stringify(sent), {
         headers: { "Content-Type": "application/json", ...CORS_HEADERS },
@@ -349,7 +351,7 @@ serve(async (req) => {
         try {
           const { data: optedIn } = await supabase.from("profiles").select("id").eq("notify_staff_push", true);
           await Promise.all((optedIn || []).map((s: { id: string }) =>
-            sendPushToUser(supabase, s.id, push[0], push[1]).catch(() => {})));
+            sendPushToUser(supabase, s.id, push[0], push[1], undefined, "pocket").catch(() => {})));
         } catch { /* push is best-effort */ }
       }
 

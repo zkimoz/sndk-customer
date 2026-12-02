@@ -84,21 +84,28 @@ async function sendFcm(supabase: any, projectId: string, accessToken: string, to
   }
 }
 
-// Sends a real push (web + mobile) to every device this customer is
-// registered on. Never throws — a push failure must never block or fail
-// whatever the caller is really doing (e.g. sending the matching email).
+// Sends a real push to every device this user is registered on in ONE app.
+// A staff member logged into both the customer app and SNDK Pocket with the
+// same account has tokens from both — without the app filter, staff alerts
+// (new visitor, new delivery…) also landed in the customer app and vice
+// versa. Web push (push_subscriptions) only exists for the customer
+// website, so 'pocket' skips it. Never throws — a push failure must never
+// block or fail whatever the caller is really doing (e.g. the email).
 export async function sendPushToUser(
   supabase: any,
   userId: string,
   title: string,
   body: string,
   url?: string,
+  app: "customer" | "pocket" = "customer",
 ): Promise<{ sent: number }> {
   try {
     ensureVapid();
     const [{ data: subs }, { data: mobileTokens }] = await Promise.all([
-      supabase.from("push_subscriptions").select("subscription").eq("user_id", userId),
-      supabase.from("push_tokens_mobile").select("token").eq("user_id", userId),
+      app === "customer"
+        ? supabase.from("push_subscriptions").select("subscription").eq("user_id", userId)
+        : Promise.resolve({ data: [] }),
+      supabase.from("push_tokens_mobile").select("token").eq("user_id", userId).eq("app", app),
     ]);
 
     const payload = JSON.stringify({ title, body, url: url || "/" });
