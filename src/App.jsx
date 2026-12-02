@@ -3134,22 +3134,44 @@ const TRACKING_STAGE_LABELS = {
   ready: { ar: 'جاهزة للاستلام', en: 'Ready for Pickup' },
 };
 
-function TrackingTimeline({ stage, isRtl }) {
+function TrackingTimeline({ stage, isRtl, customSteps }) {
   const idx = TRACKING_STAGES.indexOf(stage);
   if (idx === -1) return null;
+  // Staff-written free-text checkpoints (whatever words they want, e.g.
+  // copied from the courier's own tracking page) nested between the fixed
+  // "Shipped"/"In Customs" stages — that stretch has no fixed checkpoints
+  // of its own and is what customers ask about most. Only shown once
+  // shipping has actually been marked reached, so a filled sub-step never
+  // appears above a still-grey "Shipped" dot.
+  const shippedIdx = TRACKING_STAGES.indexOf('shipped');
+  const steps = (idx >= shippedIdx && customSteps?.length)
+    ? [...customSteps].sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+    : [];
+  const nodes = [];
+  TRACKING_STAGES.forEach((s, i) => {
+    nodes.push({ key: s, label: TRACKING_STAGE_LABELS[s][isRtl ? 'ar' : 'en'], done: i <= idx, custom: false });
+    if (i === shippedIdx) {
+      steps.forEach((step, si) => nodes.push({ key: `custom-${si}`, label: step.text, done: true, custom: true }));
+    }
+  });
   return (
     <div className="flex flex-col gap-0">
-      {TRACKING_STAGES.map((s, i) => {
-        const done = i <= idx;
-        const isLast = i === TRACKING_STAGES.length - 1;
+      {nodes.map((n, i) => {
+        const isLast = i === nodes.length - 1;
+        const lineDone = n.done && nodes[i + 1]?.done;
         return (
-          <div key={s} className="flex gap-2.5" style={{ flexDirection: isRtl ? 'row-reverse' : 'row' }}>
+          <div key={n.key} className="flex gap-2.5" style={{ flexDirection: isRtl ? 'row-reverse' : 'row' }}>
             <div className="flex flex-col items-center">
-              <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: done ? '#722F37' : '#D1D5DB' }}/>
-              {!isLast && <div className="w-0.5 flex-1" style={{ background: i < idx ? '#722F37' : '#D1D5DB', minHeight: 16 }}/>}
+              <div className="rounded-full flex-shrink-0" style={{
+                width: n.custom ? 6 : 10, height: n.custom ? 6 : 10,
+                background: n.done ? (n.custom ? '#C9A227' : '#722F37') : '#D1D5DB',
+              }}/>
+              {!isLast && <div className="w-0.5 flex-1" style={{ background: lineDone ? '#722F37' : '#D1D5DB', minHeight: n.custom ? 10 : 16 }}/>}
             </div>
-            <p className="text-sm pb-3" style={{ color: done ? '#722F37' : '#9CA3AF', fontWeight: done ? 700 : 500 }}>
-              {TRACKING_STAGE_LABELS[s][isRtl ? 'ar' : 'en']}
+            <p className={n.custom ? 'text-xs pb-2' : 'text-sm pb-3'}
+              style={{ color: n.done ? (n.custom ? '#8a6d1f' : '#722F37') : '#9CA3AF', fontWeight: n.done ? (n.custom ? 600 : 700) : 500 }}
+              dir={n.custom ? 'auto' : undefined}>
+              {n.label}
             </p>
           </div>
         );
@@ -3311,7 +3333,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                   {it.tracking_stage && (
                     <div className="pt-2" style={{ borderTop:`1px dashed ${C.gold}25` }}>
                       <p className="text-xs font-bold mb-2" style={{ color:C.muted }}>{isRtl?'تتبع القطعة':'Part Tracking'}</p>
-                      <TrackingTimeline stage={it.tracking_stage} isRtl={isRtl}/>
+                      <TrackingTimeline stage={it.tracking_stage} isRtl={isRtl} customSteps={it.custom_tracking_steps}/>
                       {it.tracking_number && (
                         <p className="text-xs font-mono mt-1" style={{ color:C.muted }}>
                           {isRtl?'رقم الشحنة':'Shipment No.'}: {it.tracking_number}
@@ -3542,7 +3564,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
                 {it.tracking_stage && (
                   <div className="pt-2" style={{ borderTop: `1px dashed ${C.gold}25` }}>
                     <p className="text-xs font-bold mb-2" style={{ color: C.muted }}>{isRtl?'تتبع القطعة':'Part Tracking'}</p>
-                    <TrackingTimeline stage={it.tracking_stage} isRtl={isRtl}/>
+                    <TrackingTimeline stage={it.tracking_stage} isRtl={isRtl} customSteps={it.custom_tracking_steps}/>
                     {it.tracking_number && (
                       <p className="text-xs font-mono mt-1" style={{ color: C.muted }}>{isRtl?'رقم الشحنة':'Shipment No.'}: {it.tracking_number}</p>
                     )}

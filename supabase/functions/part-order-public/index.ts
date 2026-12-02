@@ -43,7 +43,7 @@ serve(async (req) => {
     const { data: partOrder } = await adminClient
       .from("part_orders")
       .select(
-        "request_number, status, customer_approved_at, approval_signature_data, approval_signed_by, item_decisions, car_snapshot, created_at, part_order_items(id, quoted_sell_price, quantity, admin_image_urls, admin_description, part_snapshot, part_number, source_country, compatible_cars, availability_eta, tracking_number, tracking_stage), part_order_payments(amount)",
+        "request_number, status, customer_approved_at, approval_signature_data, approval_signed_by, item_decisions, car_snapshot, created_at, part_order_items(id, quoted_sell_price, quantity, admin_image_urls, admin_description, part_snapshot, part_number, source_country, compatible_cars, availability_eta, tracking_number, tracking_stage, custom_tracking_steps), part_order_payments(amount)",
       )
       .eq("share_token", token)
       .maybeSingle();
