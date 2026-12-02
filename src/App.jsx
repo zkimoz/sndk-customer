@@ -91,7 +91,7 @@ const T = {
     forgotByPhone:'عن طريق رقم الموبيل',
     forgotSend:'إرسال رابط الاسترجاع',
     forgotSent:'تم الإرسال!',
-    forgotSentSub:'تحقق من إيميلك — رابط إعادة تعيين كلمة المرور وصلك.',
+    forgotSentSub:'تحقق من بريدك الإلكتروني — أرسلنا إليك رابط إعادة تعيين كلمة المرور.',
     forgotPhoneCheck:'تم التحقق من رقمك — أدخل الإيميل المسجل مع الحساب',
     forgotPhoneNotFound:'الرقم غير موجود. تحقق من الرقم أو تواصل مع الدعم.',
     forgotBack:'العودة لتسجيل الدخول',
@@ -3867,7 +3867,7 @@ function PublicQuickQuoteView({ isRtl, user, token, onNeedsAuth, onApproved, car
         {isRtl ? 'موافقة والمتابعة' : 'Approve & Continue'}
       </button>
       <p className="text-xs text-center" style={{ color:C.muted }}>
-        {isRtl ? 'هتحتاجي تسجّلي دخول أو تعملي حساب جديد للمتابعة' : "You'll need to sign in or create an account to continue"}
+        {isRtl ? 'ستحتاج إلى تسجيل الدخول أو إنشاء حساب جديد للمتابعة' : "You'll need to sign in or create an account to continue"}
       </p>
 
       {carConflict && <CarOwnedByOtherModal isRtl={isRtl} onClose={()=>setCarConflict(false)}/>}
@@ -5124,7 +5124,7 @@ function CarOwnedByOtherModal({ isRtl, onClose }) {
           <button onClick={onClose} className="p-1" style={{ color:C.muted }}><X size={18}/></button>
         </div>
         <p className="text-sm" style={{ color:C.muted }}>
-          {isRtl ? 'هذه السيارة مسجلة بالفعل باسم عميل آخر عندنا. يرجى التواصل مع خدمة العملاء لحل الأمر.' : 'This car is already registered to another customer with us. Please contact customer service to resolve this.'}
+          {isRtl ? 'هذه السيارة مسجلة بالفعل باسم عميل آخر لدينا. يرجى التواصل مع خدمة العملاء لحل الأمر.' : 'This car is already registered to another customer with us. Please contact customer service to resolve this.'}
         </p>
         {rows.length > 0 && (
           <div className="space-y-2">
@@ -5523,7 +5523,7 @@ function PartsFlowView({ lang, isRtl, user, profile, goHome, carBrands, carCateg
         <div className="max-w-lg mx-auto">
           {headerBar(isRtl ? 'اختر سيارتك' : 'Select Your Car', goHome)}
           <p className="text-sm mb-4" style={{ color:C.muted }}>
-            {isRtl ? 'اختر السيارة اللي هتضيف قطع الغيار لطلبها' : "Pick the car you're requesting spare parts for"}
+            {isRtl ? 'اختر السيارة التي تريد طلب قطع الغيار لها' : "Pick the car you're requesting spare parts for"}
           </p>
           {carsLoading ? (
             <div className="flex items-center justify-center py-14"><Loader2 size={22} className="animate-spin" style={{ color:C.gold }}/></div>
@@ -5645,7 +5645,7 @@ function PartsFlowView({ lang, isRtl, user, profile, goHome, carBrands, carCateg
                 style={{ background:C.input || C.panel, border:`1px solid ${C.border}`, color:C.text }}/>
             </div>
             <div>
-              <label className="block text-sm font-bold mb-1.5" style={{ color:C.text }}>{isRtl?'رقم القطعة (لو عندك)':'Part Number (if you have one)'}</label>
+              <label className="block text-sm font-bold mb-1.5" style={{ color:C.text }}>{isRtl?'رقم القطعة (إن وُجد)':'Part Number (if you have one)'}</label>
               <input value={customPartNumber} onChange={e=>setCustomPartNumber(e.target.value)} dir="ltr"
                 className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
                 style={{ background:C.input || C.panel, border:`1px solid ${C.border}`, color:C.text }}/>
@@ -7235,7 +7235,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                             const msg = discountMsg[relOrd.id];
                             return (
                               <div className="rounded-xl p-3 space-y-2" style={{ background:'rgba(0,0,0,0.08)' }}>
-                                <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'عندك كود خصم؟':'Have a discount code?'}</p>
+                                <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'هل لديك كود خصم؟':'Have a discount code?'}</p>
                                 <div className="flex items-center gap-2">
                                   <input value={discountInputs[relOrd.id] || ''} onChange={e=>setDiscountInputs(m=>({...m,[relOrd.id]:e.target.value.toUpperCase()}))}
                                     placeholder={isRtl?'اكتب الكود هنا':'Enter code here'} dir="ltr"
@@ -7881,7 +7881,7 @@ const COMPLIANCE_ACTIVITIES = {
         { t:'التوصيل حتى باب المنزل', d:'نوصّل طلباتكم مباشرة إلى عنوانكم.' },
         { t:'مقارنة الأسعار وأفضل العروض', d:'نساعدكم في الحصول على أفضل سعر وجودة متاحة.' },
       ],
-      explain: 'باختصار، نقدر نوفرلك أي منتج تطلب شراءه أونلاين، ونوصّله لحد باب بيتك، بأسعار تنافسية وجودة موثوقة.',
+      explain: 'باختصار، يمكننا توفير أي منتج تودّ شراءه عبر الإنترنت وتوصيله حتى باب منزلك، بأسعار تنافسية وجودة موثوقة.',
     },
   ],
   en: [
@@ -8301,7 +8301,7 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
           <div className="flex-1 min-w-0">
             <p className="font-black text-sm" style={{ color:'#8A1538' }}>
               {isRtl
-                ? `عندك ${pendingQuotCount} طلب ينتظر موافقتك`
+                ? `لديك ${pendingQuotCount} طلب بانتظار موافقتك`
                 : `${pendingQuotCount} order awaiting your approval`}
             </p>
             <p className="text-xs mt-0.5" style={{ color:'rgba(138,21,56,0.65)' }}>
@@ -9592,7 +9592,7 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
     setSavingProfile(false);
     if (error) {
       const msg = error.message?.includes('profiles_phone_number_key')
-        ? (isRtl ? 'رقم الجوال ده مسجل بالفعل على حساب آخر' : 'This phone number is already registered to another account')
+        ? (isRtl ? 'رقم الجوال هذا مسجل بالفعل على حساب آخر' : 'This phone number is already registered to another account')
         : (isRtl ? 'خطأ في الحفظ: ' : 'Error saving: ') + error.message;
       alert(msg);
       return;
@@ -10894,7 +10894,7 @@ function DetailsStep({ lang, tr, formData, setFormData, setStep, prevStep, user,
                   style={{ background: C.input, border: `1px solid ${formData.carRegistrationFile ? C.gold : '#f87171'}` }}>
                   <Upload size={14} style={{ color: formData.carRegistrationFile ? C.gold : '#f87171', flexShrink:0 }}/>
                   <span className="truncate" style={{ color: formData.carRegistrationFile ? C.gold : C.cardMuted }}>
-                    {formData.carRegistrationFile ? formData.carRegistrationFile.name : (isRtl?'بيانات السيارة دي ناقصة صورة الاستمارة — يرجى رفعها':'This car is missing its registration photo — please upload it')}
+                    {formData.carRegistrationFile ? formData.carRegistrationFile.name : (isRtl?'بيانات هذه السيارة تنقصها صورة الاستمارة — يرجى رفعها':'This car is missing its registration photo — please upload it')}
                   </span>
                   <input type="file" accept="image/*,application/pdf" className="hidden"
                     onChange={e => setFormData(p => ({ ...p, carRegistrationFile: e.target.files[0] || null }))}/>
@@ -11966,7 +11966,7 @@ function SuccessStep({ tr, isRtl, name, isQuoteOnly, date, timeKey, resetAll, go
         </h2>
         {name&&<p className="font-bold text-lg" style={{ color:C.gold }}>{name}</p>}
         <p className="text-sm leading-relaxed max-w-xs mx-auto" style={{ color:C.muted }}>
-          {isQuoteOnly ? (isRtl?'سنراجع طلبك ونبعتلك عرض السعر قريباً.':"We'll review your request and send you a quotation soon.") : tr.successMsg}
+          {isQuoteOnly ? (isRtl?'سنراجع طلبك ونرسل إليك عرض السعر قريباً.':"We'll review your request and send you a quotation soon.") : tr.successMsg}
         </p>
       </div>
       {calendarUrl && (

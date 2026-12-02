@@ -29,7 +29,7 @@ const PUSH_BODY_AR: Record<string, string> = {
   part_request_delivered: "تم تسليم طلب قطعة الغيار",
   part_order_receipt_ready: "إيصال الدفع جاهز",
   part_order_invoice_ready: "الفاتورة الضريبية لطلب قطعة الغيار جاهزة",
-  part_request_approval_reminder: "طلب قطعة الغيار لسه بانتظار موافقتك",
+  part_request_approval_reminder: "طلب قطعة الغيار ما زال بانتظار موافقتك",
   review_reminder: "قيّم خدمتك الأخيرة معنا ⭐",
   tracking_started: "تتبع سيارتك متاح الآن 🚗",
   request_cancelled: "تم إلغاء طلبك",
