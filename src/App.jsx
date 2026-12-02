@@ -9343,7 +9343,12 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
     // One link carries the code itself — opens straight into the app (if
     // installed, via Universal/App Links) or the website's own sign-up
     // pre-filled, instead of asking the friend to retype the code.
-    const inviteLink = `https://sndkqa.com/invite/${code}`;
+    // www, not the bare domain — sndkqa.com 308-redirects to www.sndkqa.com,
+    // and both Apple's AASA fetch and Android's Digital Asset Links check
+    // do not reliably follow redirects, so a bare-domain link would quietly
+    // never open the app at all despite everything else being configured
+    // correctly.
+    const inviteLink = `https://www.sndkqa.com/invite/${code}`;
     const message = isRtl
       ? `جرّب سندك لصيانة سيارتك! استخدم كود الدعوة ${code} حتى يحصل كل منّا على رصيد ${referralBonusPct}% في محفظته بعد أول خدمة: ${inviteLink}`
       : `Try SNDK for your car service! Use referral code ${code} so we each get ${referralBonusPct}% wallet credit after your first service: ${inviteLink}`;
