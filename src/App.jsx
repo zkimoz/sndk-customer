@@ -12030,6 +12030,24 @@ function MobNavItem({ icon:Icon, label, active, onClick, badge }) {
 }
 
 // ── AUTH MODAL ─────────────────────────────────────────────────────────
+// Supabase Auth's English messages, shown in the customer's language (MSA in
+// Arabic) — same table as sndk-customer-mobile's src/lib/authErrors.ts.
+const AUTH_ERROR_RULES = [
+  [/invalid login credentials/i, 'البريد الإلكتروني أو كلمة المرور غير صحيحة', 'Incorrect email or password'],
+  [/email not confirmed/i, 'يرجى تأكيد بريدك الإلكتروني أولاً من الرسالة التي أرسلناها إليك', 'Please confirm your email first using the message we sent you'],
+  [/already registered|already been registered|user already exists/i, 'هذا البريد الإلكتروني مسجّل بالفعل', 'This email is already registered'],
+  [/password should be at least|password is too short/i, 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل', 'Password must be at least 6 characters'],
+  [/unable to validate email|invalid email|email address .* is invalid/i, 'صيغة البريد الإلكتروني غير صحيحة', 'The email address is not valid'],
+  [/for security purposes|rate limit|too many requests/i, 'يرجى الانتظار قليلاً ثم المحاولة مرة أخرى', 'Please wait a moment and try again'],
+  [/network request failed|failed to fetch|network/i, 'تعذّر الاتصال بالإنترنت، يرجى التحقق من الاتصال', 'No internet connection, please check and try again'],
+];
+function authErrorText(message, isRtl, fallback) {
+  const msg = (message || '').trim();
+  if (!msg || msg === '{}') return fallback;
+  for (const [re, ar, en] of AUTH_ERROR_RULES) if (re.test(msg)) return isRtl ? ar : en;
+  return isRtl && /[A-Za-z]/.test(msg) && !/[\u0600-\u06FF]/.test(msg) ? fallback : msg;
+}
+
 function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferralCode }) {
   const [email, setEmail]         = useState(() => localStorage.getItem('sndk_saved_email') || '');
   // "Remember me" only remembers the email (a low-risk convenience) — the
@@ -12085,7 +12103,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
       });
       if (resetErr) throw resetErr;
       setDone(true);
-    } catch(err) { setError(err.message); }
+    } catch(err) { setError(authErrorText(err?.message, isRtl, tr.authError)); }
     finally { setLoading(false); }
   };
 
@@ -12140,9 +12158,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
         onSuccess();
       }
     } catch(err) {
-      const msg = err?.message;
-      const isUsable = msg && msg.trim() && msg.trim() !== '{}';
-      setError(isUsable ? msg : tr.authError);
+      setError(authErrorText(err?.message, isRtl, tr.authError));
     }
     finally { setLoading(false); }
   };
@@ -12280,7 +12296,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
                   {!!referralCodeInput.trim() && (
                     <p className="text-xs font-bold mt-1.5" style={{ color:'#D4AF37' }}>
                       {isRtl
-                        ? `🎁 هذا الكود هدية من صديقك — استخدمه وتاخد رصيد ${referralBonusPct}% في محفظتك بعد أول خدمة`
+                        ? `🎁 هذا الكود هدية من صديقك — استخدمه واحصل على رصيد ${referralBonusPct}% في محفظتك بعد أول خدمة`
                         : `🎁 This code is a gift from your friend — use it to get ${referralBonusPct}% wallet credit after your first service`}
                     </p>
                   )}
