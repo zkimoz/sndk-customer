@@ -33,10 +33,11 @@ serve(async (req) => {
   }
 
   try {
-    const { user_id, title, body, url } = await req.json();
+    const { user_id, title, body, url, app } = await req.json();
     if (!user_id) return new Response(JSON.stringify({ error: "user_id required" }), { status: 400 });
 
-    const result = await sendPushToUser(supabase, user_id, title, body, url);
+    // Which app's devices to reach — defaults to the customer app.
+    const result = await sendPushToUser(supabase, user_id, title, body, url, app === "pocket" ? "pocket" : "customer");
     return new Response(JSON.stringify(result), {
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
     });

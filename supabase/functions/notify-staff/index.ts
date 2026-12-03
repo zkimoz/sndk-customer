@@ -325,7 +325,7 @@ serve(async (req) => {
         driverId,
         "🚗 توصيلة جديدة",
         `اتعينت عليك ${legLabel} — ${jc?.job_number || ""}`,
-        `pocket://jobcard/${jobCardId}`,
+        "pocket://deliveries",
         "pocket",
       ).catch(() => ({ sent: 0 }));
       return new Response(JSON.stringify(sent), {
