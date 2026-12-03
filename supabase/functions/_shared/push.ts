@@ -123,6 +123,10 @@ export async function sendPushToUser(
           mobileTokens.map((row: any) => sendFcm(supabase, sa.project_id, accessToken, row.token, title, body, url || "/"))
         );
         fcmSent = fcmResults.filter((r: any) => r.status === "fulfilled").length;
+        // Per-device failures used to vanish silently — log why FCM refused.
+        fcmResults.forEach((r: any, i: number) => {
+          if (r.status === "rejected") console.error(`FCM refused (${app}) token ${String(mobileTokens[i].token).slice(0, 12)}…:`, String(r.reason?.message || r.reason));
+        });
       } catch (e) {
         console.error("FCM send error:", e);
       }
