@@ -9342,15 +9342,22 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
     supabase.from('referral_settings').select('bonus_percentage').eq('id', true).maybeSingle()
       .then(({ data }) => { if (data) setReferralBonusPct(Number(data.bonus_percentage)); });
   }, []);
-  useEffect(() => { ensureReferralCode(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const ensureReferralCode = async () => {
-    if (referralCode) return referralCode;
+  // Same rule as the app: only ask while signed in, and re-sync when the
+  // signed-in account changes — a code fetched without a user used to be a
+  // random one saved to nobody, shown and shared anyway.
+  const loadReferralCode = async () => {
+    if (!user) return null;
     setReferralLoading(true);
     const { data } = await supabase.rpc('get_or_create_referral_code');
     setReferralLoading(false);
-    if (data) setReferralCode(data);
-    return data;
+    setReferralCode(data || null);
+    return data || null;
   };
+  const ensureReferralCode = async () => referralCode || loadReferralCode();
+  useEffect(() => {
+    setReferralCode(profile?.referral_code || null);
+    if (user && !profile?.referral_code) loadReferralCode();
+  }, [user?.id, profile?.referral_code]); // eslint-disable-line react-hooks/exhaustive-deps
   const shareReferralCode = async () => {
     const code = await ensureReferralCode();
     if (!code) return;
