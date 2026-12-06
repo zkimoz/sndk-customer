@@ -8209,7 +8209,7 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-4xl md:mx-auto">
-      <div className="relative rounded-2xl overflow-hidden p-6 md:p-8 min-h-[150px] md:min-h-[190px] flex flex-col justify-between"
+      <div className="relative rounded-2xl overflow-hidden p-7 md:p-10 min-h-[190px] md:min-h-[260px] flex flex-col justify-between"
         style={{
           ...(!ann?.video_url && ann?.image_url
             ? { backgroundImage:`url(${ann.image_url})`, backgroundSize:'cover', backgroundPosition:`${ann.image_pos_x??50}% ${ann.image_pos_y??50}%` }
@@ -8230,19 +8230,17 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
 
         {/* Fading content layer */}
         <div className="contents" style={{ opacity: fading ? 0 : 1, transition: 'opacity 0.35s ease' }}>
-          {/* Decorative watermark */}
-          {ann
-            ? <div className="absolute bottom-0 end-0 text-[170px] leading-none opacity-15 pointer-events-none select-none -mb-4 -me-4">{ann.emoji}</div>
-            : <img src="/logo-gear-email.png" alt="" aria-hidden="true" className="absolute bottom-0 end-0 -mb-4 -me-4 pointer-events-none select-none" width={300} style={{ opacity:0.4 }}/>
-          }
+          {/* Decorative watermark — only the default hero; announcements show no
+              emoji/megaphone (Karim: removed entirely). */}
+          {!ann && <img src="/logo-gear-email.png" alt="" aria-hidden="true" className="absolute bottom-0 end-0 -mb-4 -me-4 pointer-events-none select-none" width={300} style={{ opacity:0.4 }}/>}
           {/* Main text */}
           <div className="relative">
             {ann ? (
               <>
                 <p className="text-[10px] font-black uppercase tracking-[3px] mb-2" style={{ color:'rgba(255,203,116,0.85)' }}>
-                  {lang==='ar' ? '📢 إعلان' : '📢 ANNOUNCEMENT'}
+                  {lang==='ar' ? 'إعلان' : 'ANNOUNCEMENT'}
                 </p>
-                <h1 className="text-white font-black text-2xl md:text-3xl leading-snug drop-shadow-lg">
+                <h1 className="text-white font-black text-2xl md:text-4xl leading-snug drop-shadow-lg">
                   {lang==='ar' ? ann.text_ar : (ann.text_en || ann.text_ar)}
                 </h1>
               </>
