@@ -8237,9 +8237,6 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
           <div className="relative">
             {ann ? (
               <>
-                <p className="text-[10px] font-black uppercase tracking-[3px] mb-2" style={{ color:'rgba(255,203,116,0.85)' }}>
-                  {lang==='ar' ? 'إعلان' : 'ANNOUNCEMENT'}
-                </p>
                 <h1 className="text-white font-black text-2xl md:text-4xl leading-snug drop-shadow-lg">
                   {lang==='ar' ? ann.text_ar : (ann.text_en || ann.text_ar)}
                 </h1>
