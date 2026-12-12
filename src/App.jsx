@@ -3196,6 +3196,14 @@ function TrackingTimeline({ stage, isRtl, customSteps }) {
   );
 }
 
+// Parts inside one request are listed alphabetically by name in the language
+// being shown (Arabic order for Arabic and for the bilingual PDF, English
+// order for English). Returns a new array.
+const sortPartItems = (items, lang = 'ar') => {
+  const nameOf = it => (it?.part_snapshot?.name?.[lang] || it?.part_snapshot?.name?.ar || it?.part_snapshot?.name?.en || '').trim();
+  return [...(items || [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b), lang === 'ar' ? 'ar' : 'en', { sensitivity: 'base', numeric: true }));
+};
+
 function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands = [], carCategories = [], onClose, onPay }) {
   const [zoomImage, setZoomImage] = useState(null);
   const [sigOpen, setSigOpen] = useState(false);
@@ -3242,7 +3250,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
     declined:         { label: isRtl ? 'مرفوض' : 'Declined',                   bg:'rgba(239,68,68,0.15)',   text:'#ef4444' },
   };
   const st = ST[po.status] || ST.pending;
-  const items = po.part_order_items || [];
+  const items = sortPartItems(po.part_order_items, lang);
   const lineTotal = i => Number(i.quoted_sell_price||0)*Number(i.quantity||1);
   // Before signing, the customer sees what's being asked for in full —
   // decisions only narrow the total down once they're final (signed).
@@ -3509,7 +3517,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
   }
 
   const isApproved = !!po.customer_approved_at;
-  const items = po.part_order_items || [];
+  const items = sortPartItems(po.part_order_items, lang);
   const lineTotal = i => Number(i.quoted_sell_price||0)*Number(i.quantity||1);
   const approvedItems = isApproved ? items.filter(it => (po.item_decisions||{})[it.id] === 'approved') : items;
   const rejectedItems = isApproved ? items.filter(it => (po.item_decisions||{})[it.id] === 'rejected') : [];
@@ -4215,7 +4223,7 @@ ${isApproved ? `
 // builders between the two apps the same way printJobCard/printInvoice/
 // printTaxInvoice already are, rather than sharing a module).
 function openPartsQuotePDF(partOrder, profile, carBrands = [], carCategories = []) {
-  const allItems = partOrder.part_order_items || [];
+  const allItems = sortPartItems(partOrder.part_order_items, 'ar');
   const decisions = partOrder.item_decisions || {};
   const isApproved = !!partOrder.customer_approved_at;
   // Once signed, the quote only lists what the customer actually approved —
@@ -6449,7 +6457,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
     // (e.g. a yellow "Priced" badge on the gold card).
     const badgeC = CARD_BG_CYCLE[(pi + 1) % 2];
     const st = PART_ORDER_ST[po.status] || PART_ORDER_ST.pending;
-    const items = po.part_order_items || [];
+    const items = sortPartItems(po.part_order_items, lang);
     // Once the customer has decided, a rejected item was never actually
     // billed — summing every item here regardless (as this used to) showed
     // a total bigger than what was really agreed to and charged, same
@@ -6610,7 +6618,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                   // see linkedPartOrderIds above for why the request no
                   // longer also shows as its own separate card.
                   const linkedPO = jc.is_parts_only ? partOrderById[jc.source_part_order_id] : null;
-                  const linkedPOItems = linkedPO?.part_order_items || [];
+                  const linkedPOItems = sortPartItems(linkedPO?.part_order_items, lang);
                   const linkedPODecisions = linkedPO?.item_decisions || {};
                   const linkedPOBillable = linkedPO?.customer_approved_at ? linkedPOItems.filter(i => linkedPODecisions[i.id]==='approved') : linkedPOItems;
                   const linkedPOTotal = linkedPOBillable.reduce((s,i)=>s+Number(i.quoted_sell_price||0)*Number(i.quantity||1), 0);
@@ -9192,7 +9200,7 @@ function HistoryOrderDetail({ jobCard, order, car, appt, profile, isRtl, tr, ope
   // signature and no rejected items.
   if (jobCard.is_parts_only && appt?.linkedPartOrder) {
     const po = appt.linkedPartOrder;
-    const items = po.part_order_items || [];
+    const items = sortPartItems(po.part_order_items, isRtl ? 'ar' : 'en');
     const decisions = po.item_decisions || {};
     const isApproved = !!po.customer_approved_at;
     const approvedItems = isApproved ? items.filter(i => decisions[i.id] === 'approved') : items;
@@ -9557,7 +9565,7 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
     }));
     const syntheticPartAppts = (partsJobCards || []).filter(jc => jc.part_orders).map(jc => {
       const po = jc.part_orders;
-      const items = po.part_order_items || [];
+      const items = sortPartItems(po.part_order_items, lang);
       const billable = po.customer_approved_at ? items.filter(i => (po.item_decisions||{})[i.id] === 'approved') : items;
       const total = billable.reduce((s,i) => s + Number(i.quoted_sell_price||0) * Number(i.quantity||1), 0);
       return {
