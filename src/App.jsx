@@ -1555,14 +1555,14 @@ export default function App() {
     setMenuOpen(false);
 
     const fallbackMsg = isRtl
-      ? 'شكرًا! سيتم تأكيد الدفع وتحديث رصيدك خلال لحظات.'
-      : 'Thank you! Your payment will be confirmed and your balance updated shortly.';
+      ? '⏳ جارٍ التحقق من عملية الدفع. ستظهر الدفعة في طلبك فور تأكيدها، وإذا لم تكتمل يبقى المبلغ مستحقًا ويمكنك المحاولة مرة أخرى.'
+      : '⏳ We are verifying your payment. It will appear on your order once confirmed; if it did not go through, the amount stays due and you can try again.';
     if (!skipcashId) { alert(fallbackMsg); return; }
 
     (async () => {
       // A couple of retries — right after redirect SkipCash can briefly
       // still report the pre-checkout "new" status before settling.
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         const { data } = await supabase.functions.invoke('skipcash-payment', {
           body: { action: 'status', orderId: skipcashOrder, skipcashId },
         });
@@ -1577,7 +1577,7 @@ export default function App() {
             : '⚠️ Payment was not completed (cancelled or declined) — please try again');
           return;
         }
-        if (attempt < 2) await new Promise(r => setTimeout(r, 1500));
+        if (attempt < 7) await new Promise(r => setTimeout(r, 2000));
       }
       // Inconclusive after retrying (still "new"/pending, or the check
       // itself failed) — same reassuring fallback as before; the webhook
@@ -1605,12 +1605,12 @@ export default function App() {
     setMenuOpen(false);
 
     const fallbackMsg = isRtl
-      ? 'شكرًا! سيتم تأكيد الدفع وتحديث حالة طلبك خلال لحظات.'
-      : 'Thank you! Your payment will be confirmed and your request updated shortly.';
+      ? '⏳ جارٍ التحقق من عملية الدفع. ستظهر الدفعة في طلبك فور تأكيدها، وإذا لم تكتمل يبقى المبلغ مستحقًا ويمكنك المحاولة مرة أخرى.'
+      : '⏳ We are verifying your payment. It will appear on your request once confirmed; if it did not go through, the amount stays due and you can try again.';
     if (!skipcashId) { alert(fallbackMsg); return; }
 
     (async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         const { data } = await supabase.functions.invoke('skipcash-parts-payment', {
           body: { action: 'status', partOrderId: poSkipcashOrder, skipcashId },
         });
@@ -1625,7 +1625,7 @@ export default function App() {
             : '⚠️ Payment was not completed (cancelled or declined) — please try again');
           return;
         }
-        if (attempt < 2) await new Promise(r => setTimeout(r, 1500));
+        if (attempt < 7) await new Promise(r => setTimeout(r, 2000));
       }
       alert(fallbackMsg);
     })();
@@ -1649,12 +1649,12 @@ export default function App() {
     setMenuOpen(false);
 
     const fallbackMsg = isRtl
-      ? 'شكرًا! سيتم تأكيد الدفع وتحديث رصيد محفظتك خلال لحظات.'
-      : 'Thank you! Your payment will be confirmed and your wallet balance updated shortly.';
+      ? '⏳ جارٍ التحقق من عملية الدفع. سيُضاف المبلغ إلى محفظتك فور تأكيده، وإذا لم تكتمل العملية يمكنك المحاولة مرة أخرى.'
+      : '⏳ We are verifying your payment. It will be added to your wallet once confirmed; if it did not go through, you can try again.';
     if (!skipcashId) { alert(fallbackMsg); return; }
 
     (async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 8; attempt++) {
         const { data } = await supabase.functions.invoke('skipcash-wallet-payment', {
           body: { action: 'status', skipcashId },
         });
@@ -1669,7 +1669,7 @@ export default function App() {
             : '⚠️ Payment was not completed (cancelled or declined) — please try again');
           return;
         }
-        if (attempt < 2) await new Promise(r => setTimeout(r, 1500));
+        if (attempt < 7) await new Promise(r => setTimeout(r, 2000));
       }
       alert(fallbackMsg);
     })();
