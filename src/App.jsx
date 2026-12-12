@@ -8290,22 +8290,9 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
           </div>
         </div>
 
-        {/* Buttons + dots */}
+        {/* Slide dots (the hero's booking buttons were removed on request) */}
         <div className="relative flex items-end justify-between mt-5">
-          <div className="flex gap-3">
-            <button onClick={()=>onBookNow()}
-              className="px-6 py-2.5 rounded-xl font-black text-sm transition-all active:scale-95 hover:scale-[1.06] hover:brightness-110"
-              style={{ background:C.gold, color:C.btnTxt, boxShadow:`0 0 24px ${C.gold}60` }}>
-              {tr.bookNow}
-            </button>
-            <button onClick={goServices}
-              className="px-5 py-2.5 rounded-xl font-semibold text-sm transition-all active:scale-95 hover:scale-[1.06]"
-              style={{ border:`1px solid rgba(255,255,255,0.3)`, color:'#fff' }}
-              onMouseEnter={e=>{e.currentTarget.style.background='rgba(255,255,255,0.15)';}}
-              onMouseLeave={e=>{e.currentTarget.style.background='';}}>
-              {tr.allServices}
-            </button>
-          </div>
+          <div/>
           {/* Slide dots */}
           {homeAnnouncements.length > 1 && (
             <div className="flex items-center gap-1.5 pb-0.5">
