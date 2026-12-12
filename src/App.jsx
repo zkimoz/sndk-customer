@@ -6342,6 +6342,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
 
   const confirmBooking = async () => {
     if (!bookingAppt || !bookDate || !bookTimeKey) return;
+    if (bookDate < qatarTodayStr() || isSlotTooSoon(bookDate, bookTimeKey)) { alert(SLOT_TOO_SOON_MSG(isRtl)); return; }
     setConfirmingBooking(true);
     // Re-check right before writing — bookSlotCounts/bookBlockedWarning were
     // only fetched once when the date was picked, which could've been
@@ -6366,7 +6367,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
       appointment_date: bookDate, appointment_time: bookTimeKey, is_quote_request: false,
     }).eq('id', bookingAppt.id).eq('profile_id', user.id);
     if (apptErr) {
-      alert((isRtl ? 'خطأ في الحجز: ' : 'Booking error: ') + apptErr.message);
+      alert(apptErr.message?.includes('slot_too_soon') ? SLOT_TOO_SOON_MSG(isRtl) : (isRtl ? 'خطأ في الحجز: ' : 'Booking error: ') + apptErr.message);
       setConfirmingBooking(false);
       return;
     }
@@ -7833,7 +7834,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
             </div>
             <div>
               <label className="text-xs font-bold mb-1.5 block" style={{ color:C.cardMuted }}>{isRtl?'التاريخ':'Date'}</label>
-              <input type="date" value={bookDate} min={new Date().toISOString().split('T')[0]}
+              <input type="date" value={bookDate} min={qatarTodayStr()}
                 onChange={e => {
                   const v = e.target.value;
                   if (v && isFriday(v)) { alert(isRtl ? 'يوم الجمعة إجازة — من فضلك اختر يوماً آخر' : "We're closed on Fridays — please pick another day"); return; }
@@ -7852,7 +7853,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                   <div className="grid grid-cols-2 gap-2">
                     {bookTimeSlots.map(slot => {
                       const booked = bookSlotCounts[slot.slot_key] || 0;
-                      const full = booked >= slot.capacity;
+                      const full = booked >= slot.capacity || isSlotTooSoon(bookDate, slot.slot_key);
                       const selected = bookTimeKey === slot.slot_key;
                       return (
                         <button key={slot.slot_key} disabled={full} onClick={() => setBookTimeKey(slot.slot_key)}
@@ -11367,8 +11368,9 @@ function RenewalFlowView({ lang, tr, isRtl, user, profile, carBrands, carCategor
 
   const submit = async () => {
     if (!user || loading) return;
-    const today = new Date().toISOString().split('T')[0];
+    const today = qatarTodayStr();
     if (!formData.date || formData.date < today) { alert(isRtl ? 'من فضلك اختر تاريخ صحيح' : 'Please pick a valid date'); return; }
+    if (isSlotTooSoon(formData.date, formData.timeKey)) { alert(SLOT_TOO_SOON_MSG(isRtl)); return; }
     setLoading(true);
     try {
       const plateKey = sanitizeForPath(auth.plate_number) || `${Date.now()}`;
@@ -11419,6 +11421,11 @@ function RenewalFlowView({ lang, tr, isRtl, user, profile, carBrands, carCategor
         p_customer_notes: formData.notes,
         p_renewal_request: renewal_request,
       }).single();
+      if (apptErr?.message?.includes('slot_too_soon')) {
+        alert(SLOT_TOO_SOON_MSG(isRtl));
+        setLoading(false);
+        return;
+      }
       if (apptErr?.message?.includes('slot_full')) {
         alert(isRtl ? 'هذا الموعد امتلأ للتو — من فضلك اختر موعداً آخر' : 'This time slot just filled up — please pick another time');
         return;
@@ -11627,6 +11634,19 @@ function RenewalFlowView({ lang, tr, isRtl, user, profile, carBrands, carCategor
 // Workshop is closed Fridays — parsed from the YYYY-MM-DD parts directly
 // (not `new Date(dateStr)`, which parses as UTC and can shift the
 // weekday by one day depending on the browser's local timezone offset).
+// Bookings use Qatar time (UTC+3, no DST) regardless of the device's own
+// timezone, and close 6 hours before the slot starts.
+const BOOKING_LEAD_HOURS = 6;
+const qatarTodayStr = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+const isSlotTooSoon = (dateStr, slotKey) => {
+  if (!dateStr || !/^\d{1,2}:\d{2}$/.test(slotKey || '')) return false;
+  const start = Date.parse(`${dateStr}T${slotKey.padStart(5, '0')}:00+03:00`);
+  return start < Date.now() + BOOKING_LEAD_HOURS * 3600e3;
+};
+const SLOT_TOO_SOON_MSG = (isRtl) => isRtl
+  ? 'يُغلق الحجز قبل الموعد بـ 6 ساعات على الأقل — يُرجى اختيار موعد آخر'
+  : 'Bookings close at least 6 hours before the slot — please pick another time';
+
 const isFriday = (dateStr) => {
   if (!dateStr) return false;
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -11635,7 +11655,7 @@ const isFriday = (dateStr) => {
 
 function ScheduleStep({ lang, tr, formData, setFormData, setStep, prevStep, timeSlots }) {
   const isRtl = lang === 'ar';
-  const today = new Date().toISOString().split('T')[0];
+  const today = qatarTodayStr();
   const [fridayWarning, setFridayWarning] = useState(false);
   const [blockedWarning, setBlockedWarning] = useState('');
   const [slotCounts, setSlotCounts] = useState({}); // { [slot_key]: booked_count }
@@ -11645,7 +11665,7 @@ function ScheduleStep({ lang, tr, formData, setFormData, setStep, prevStep, time
   // particular) can re-populate the field with a stale value it remembered
   // from a previous visit via autofill, bypassing the picker entirely — so
   // re-check explicitly instead of just trusting the picker's own validation.
-  const canGo = formData.date && formData.date >= today && !isFriday(formData.date) && formData.timeKey;
+  const canGo = formData.date && formData.date >= today && !isFriday(formData.date) && formData.timeKey && !isSlotTooSoon(formData.date, formData.timeKey);
   // Scrub a stale past date (or a Friday left over from before this rule
   // existed) out of React state itself the moment this step mounts, in
   // case Safari's native widget restored one independently of any onChange
@@ -11734,8 +11754,9 @@ function ScheduleStep({ lang, tr, formData, setFormData, setStep, prevStep, time
         ) : (
           <div className="grid grid-cols-2 gap-3">
             {timeSlots.map(slot=>{
-              const isFull = (slotCounts[slot.slot_key]||0) >= slot.capacity;
-              const isSelected = formData.timeKey===slot.slot_key;
+              const tooSoon = isSlotTooSoon(formData.date, slot.slot_key);
+              const isFull = tooSoon || (slotCounts[slot.slot_key]||0) >= slot.capacity;
+              const isSelected = !tooSoon && formData.timeKey===slot.slot_key;
               return (
                 <button key={slot.slot_key} disabled={isFull} onClick={()=>setFormData(p=>({...p,timeKey:slot.slot_key}))}
                   className="py-3.5 rounded-xl text-sm font-bold transition-all active:scale-95 disabled:active:scale-100 disabled:cursor-not-allowed"
@@ -11744,7 +11765,7 @@ function ScheduleStep({ lang, tr, formData, setFormData, setStep, prevStep, time
                     : isFull ? { background:'transparent', border:`1px solid ${C.border}`, color:C.dim, opacity:0.5, textDecoration:'line-through' }
                     : { background:C.input, border:`1px solid ${C.border}`, color:C.muted }}>
                   {isRtl?slot.label_ar:(slot.label_en||slot.label_ar)}
-                  {isFull && <span className="block text-[10px] mt-0.5">{isRtl?'مكتمل':'Full'}</span>}
+                  {isFull && <span className="block text-[10px] mt-0.5">{tooSoon ? (isRtl?'مغلق':'Closed') : (isRtl?'مكتمل':'Full')}</span>}
                 </button>
               );
             })}
@@ -11783,7 +11804,11 @@ function ReviewStep({ lang, tr, formData, setStep, prevStep, loading, setLoading
     // date in from somewhere the picker's own validation never touched.
     // Doesn't apply to a quote-only request, which never goes through
     // ScheduleStep and has no date to validate.
-    const today = new Date().toISOString().split('T')[0];
+    const today = qatarTodayStr();
+    if (!formData.isQuoteOnly && formData.date && isSlotTooSoon(formData.date, formData.timeKey)) {
+      alert(SLOT_TOO_SOON_MSG(isRtl));
+      return;
+    }
     if (!formData.isQuoteOnly && formData.date && formData.date < today) {
       alert(isRtl ? 'التاريخ المختار في الماضي — من فضلك اختر تاريخ صحيح' : 'The selected date is in the past — please pick a valid date');
       return;
@@ -11870,6 +11895,11 @@ function ReviewStep({ lang, tr, formData, setStep, prevStep, loading, setLoading
         p_customer_notes: formData.notes,
         p_carried_forward_service: formData.carriedForwardService || null,
       }).single();
+      if (apptErr?.message?.includes('slot_too_soon')) {
+        alert(SLOT_TOO_SOON_MSG(isRtl));
+        setLoading(false);
+        return;
+      }
       if (apptErr?.message?.includes('slot_full')) {
         alert(isRtl ? 'هذا الموعد امتلأ للتو — من فضلك اختر موعداً آخر' : 'This time slot just filled up — please pick another time');
         setLoading(false);
