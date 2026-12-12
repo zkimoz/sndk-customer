@@ -44,6 +44,10 @@ const supabase = createClient(
 // Every email is bilingual (Modern Standard Arabic + English) with both
 // languages rendered at the same font size — labels and titles are passed
 // pre-combined as "العربية / English" strings by the caller.
+// Customer-typed text going into an email body (names, notes) — escaped so
+// it can't inject HTML into the staff inbox.
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
 const wrap = (title: string, rows: [string, string][], note?: string) => `
 <div dir="rtl" style="font-family:Arial,sans-serif;background:#f8fafc;padding:24px">
   <div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0">
@@ -89,7 +93,7 @@ serve(async (req) => {
       event, jobNumber, customerName, serviceLabel, carLabel, appointmentDate, appointmentTime,
       customerId, statusLabelAr, statusLabelEn, invoicePdfBase64, invoiceFilename,
       amountQAR, methodAr, methodEn, receiptUrl, requestNumber, reviewToken,
-      jobCardId, leg, country, city, platform,
+      jobCardId, leg, country, city, platform, customerNotes,
     } = await req.json();
 
     let recipients: string[] = [];
@@ -345,7 +349,7 @@ serve(async (req) => {
       // stops the emails below.
       const ref = jobNumber || requestNumber || "";
       const staffPush: Record<string, [string, string]> = {
-        new_booking: ["📅 حجز جديد", `${customerName || "عميل"} حجز موعد${appointmentDate ? ` — ${appointmentDate}` : ""}`],
+        new_booking: ["📅 حجز جديد", `${customerName || "عميل"} حجز موعد${appointmentDate ? ` — ${appointmentDate}` : ""}${serviceLabel ? `\n${String(serviceLabel).slice(0, 120)}` : ""}${customerNotes ? `\n📝 ${String(customerNotes).slice(0, 120)}` : ""}`],
         quotation_approved: ["✅ موافقة على عرض السعر", `${customerName || "العميل"} وافق — ${ref}`],
         payment_received: ["💰 دفعة جديدة", `${amountQAR != null ? `${amountQAR} ر.ق — ` : ""}${ref}`],
         payment_method_chosen: ["🧾 اختيار طريقة دفع", `بانتظار التحصيل — ${ref}`],
@@ -378,11 +382,12 @@ serve(async (req) => {
       } else if (event === "new_booking") {
         subject = bi(`📅 حجز موعد جديد — ${customerName || ""}`, `New appointment booking — ${customerName || ""}`);
         html = wrap(bi("حجز موعد جديد", "New Appointment Booking"), [
-          [bi("العميل", "Customer"), customerName],
-          [bi("نوع السيارة", "Car Type"), carLabel],
-          [bi("الخدمة", "Service"), serviceLabel],
-          [bi("التاريخ", "Date"), appointmentDate],
-          [bi("الوقت", "Time"), appointmentTime],
+          [bi("العميل", "Customer"), esc(customerName)],
+          [bi("نوع السيارة", "Car Type"), esc(carLabel)],
+          [bi("الخدمة", "Service"), esc(serviceLabel)],
+          [bi("التاريخ", "Date"), esc(appointmentDate)],
+          [bi("الوقت", "Time"), esc(appointmentTime)],
+          ...(customerNotes ? [[bi("ملاحظات العميل", "Customer Notes"), esc(customerNotes).replace(/\n/g, "<br>")] as [string, string]] : []),
         ]);
       } else if (event === "payment_received") {
         subject = bi(`💰 دفعة جديدة — ${jobNumber || ""}`, `New payment received — ${jobNumber || ""}`);

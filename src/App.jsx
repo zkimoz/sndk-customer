@@ -11422,6 +11422,7 @@ function RenewalFlowView({ lang, tr, isRtl, user, profile, carBrands, carCategor
         body: {
           event: 'new_booking', customerName: profile?.full_name || auth.full_name,
           serviceLabel: renewalName, carLabel, appointmentDate: formData.date, appointmentTime: formData.timeKey,
+          customerNotes: formData.notes || null,
         },
       }).then(({ error }) => { if (error) console.error('notify-staff failed:', error); }).catch(e => console.error('notify-staff failed:', e));
       setStage('done');
@@ -11945,6 +11946,7 @@ function ReviewStep({ lang, tr, formData, setStep, prevStep, loading, setLoading
           customerName, serviceLabel, carLabel,
           appointmentDate: formData.isQuoteOnly ? null : formData.date,
           appointmentTime: formData.isQuoteOnly ? null : formData.timeKey,
+          customerNotes: formData.notes || null,
         },
       }).then(({ error: notifyErr }) => { if (notifyErr) console.error('notify-staff failed:', notifyErr); })
         .catch((notifyErr) => console.error('notify-staff failed:', notifyErr));
