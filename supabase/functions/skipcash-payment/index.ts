@@ -50,7 +50,7 @@ function computeAmountDueQAR(order: any, types: string[]): number {
   const decisions = order.service_decisions || {};
   const totalFor = (itemType: string) =>
     items
-      .filter((it) => it.item_type === itemType)
+      .filter((it) => it.item_type === itemType && it.visible_to_customer !== false)
       .reduce((sum, it) => {
         const lt = Number(it.sell_price || 0) * Number(it.quantity || 1) *
           (1 - Math.min(Number(it.discount_pct || 0), 100) / 100);
@@ -96,7 +96,7 @@ async function loadOwnedOrder(userClient: any, orderId: string) {
 
   const { data: order } = await adminClient
     .from("orders")
-    .select("id, appointment_id, service_decisions, extra_discount_amount, code_discount_amount, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name), payments(amount, purpose)")
+    .select("id, appointment_id, service_decisions, extra_discount_amount, code_discount_amount, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name, visible_to_customer), payments(amount, purpose)")
     .eq("id", orderId)
     .maybeSingle();
   if (!order) return { error: jsonResponse({ error: "Order not found" }, 404) };
