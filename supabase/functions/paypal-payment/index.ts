@@ -85,7 +85,7 @@ function computeAmountDueQAR(order: any, types: string[]): number {
   const rawParts = totalFor("part");
   const rawLabor = totalFor("labor");
   const rawTotal = rawParts + rawLabor;
-  const extraDiscount = Math.max(0, Math.min(Number(order.extra_discount_amount || 0), rawTotal));
+  const extraDiscount = Math.max(0, Math.min(Number(order.extra_discount_amount || 0) + Number(order.code_discount_amount || 0), rawTotal));
   const keepRatio = rawTotal > 0 ? 1 - extraDiscount / rawTotal : 1;
   const partsTotal = rawParts * keepRatio;
   const laborTotal = rawLabor * keepRatio;
@@ -136,7 +136,7 @@ async function loadOwnedOrder(userClient: any, orderId: string) {
 
   const { data: order } = await adminClient
     .from("orders")
-    .select("id, appointment_id, service_decisions, extra_discount_amount, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name), payments(amount, purpose)")
+    .select("id, appointment_id, service_decisions, extra_discount_amount, code_discount_amount, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name), payments(amount, purpose)")
     .eq("id", orderId)
     .maybeSingle();
   if (!order) return { error: jsonResponse({ error: "Order not found" }, 404) };

@@ -3911,7 +3911,8 @@ function openQuotationPDF(order, linked, profile, jobCard, carBrands = [], carCa
   const pickupTowingAmount = (order.towing_required && order.pickup_method === 'flatbed') ? Number(order.flatbed_price || 0) : 0;
   const returnTowingAmount = (order.return_towing_required && order.return_pickup_method === 'flatbed') ? Number(order.return_flatbed_price || 0) : 0;
   const towingAmount = pickupTowingAmount + returnTowingAmount;
-  const grandTotal = totalParts + totalLabor + towingAmount;
+  const codeDiscount = Math.min(Number(order.code_discount_amount || 0), totalParts + totalLabor);
+  const grandTotal = totalParts + totalLabor + towingAmount - codeDiscount;
   const totalDiscount = approvedItems.reduce((s,i) => s + Number(i.sell_price||0) * Number(i.quantity||1) * Math.min(Number(i.discount_pct||0),100)/100, 0);
   const totalPaid = (order.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
   const remainingDue = grandTotal - totalPaid;
@@ -4113,6 +4114,7 @@ ${(partItems.length > 0 || laborItems.length > 0 || towingAmount > 0) ? `
     ${pickupTowingAmount > 0 ? `<div class="totals-row"><span>🚛 ساطحة الذهاب / Flatbed (Outbound)</span><span dir="ltr">${pickupTowingAmount.toFixed(3)} ر.ق</span></div>` : ''}
     ${returnTowingAmount > 0 ? `<div class="totals-row"><span>🚛 ساطحة العودة / Flatbed (Return)</span><span dir="ltr">${returnTowingAmount.toFixed(3)} ر.ق</span></div>` : ''}
     ${totalDiscount > 0 ? `<div class="totals-row" style="color:#dc2626"><span>إجمالي الخصم / Total Discount</span><span dir="ltr">-${totalDiscount.toFixed(3)} ر.ق</span></div>` : ''}
+    ${codeDiscount > 0 ? `<div class="totals-row" style="color:#dc2626"><span>خصم كود الخصم / Discount Code</span><span dir="ltr">-${codeDiscount.toFixed(3)} ر.ق</span></div>` : ''}
     <div class="totals-row totals-grand"><span>الإجمالي / Total</span><span dir="ltr">${grandTotal.toFixed(3)} QAR</span></div>
   </div>
 </div>` : ''}
@@ -4417,12 +4419,17 @@ function printCustomerInvoice(jobCard, appt, order, profile, brandsData = [], ca
   const closedDate  = jobCard.closed_at ? new Date(jobCard.closed_at) : new Date();
   const dateAr = closedDate.toLocaleDateString('ar-QA', { year:'numeric', month:'long', day:'numeric' });
   const dateEn = closedDate.toLocaleDateString('en-QA', { year:'numeric', month:'long', day:'numeric' });
-  const totalParts  = Number(order?.total_parts_price||0);
-  const totalLabor  = Number(order?.total_labor_price||0);
+  // Parts/labor are stored net of every discount; the customer's discount
+  // code gets its own visible line, so show parts/labor before it.
+  const codeDiscount = Number(order?.code_discount_amount || 0);
+  const netItems = Number(order?.total_parts_price || 0) + Number(order?.total_labor_price || 0);
+  const codeK = netItems > 0 ? (netItems + codeDiscount) / netItems : 1;
+  const totalParts = Number(order?.total_parts_price || 0) * codeK;
+  const totalLabor = Number(order?.total_labor_price || 0) * codeK;
   const pickupTowingAmount = (order?.towing_required && order?.pickup_method === 'flatbed') ? Number(order?.flatbed_price || 0) : 0;
   const returnTowingAmount = (order?.return_towing_required && order?.return_pickup_method === 'flatbed') ? Number(order?.return_flatbed_price || 0) : 0;
   const towingAmount = pickupTowingAmount + returnTowingAmount;
-  const grandTotal  = totalParts + totalLabor + towingAmount;
+  const grandTotal = totalParts + totalLabor + towingAmount - codeDiscount;
   const totalDiscount = items.reduce((s,i) => s + Number(i.sell_price||0) * Number(i.quantity||1) * Math.min(Number(i.discount_pct||0),100)/100, 0);
 
   const invLineTotal = item => {
@@ -4640,6 +4647,10 @@ function printCustomerInvoice(jobCard, appt, order, profile, brandsData = [], ca
       ${totalDiscount>0?`<div class="tot-row">
         <div class="tot-lbl"><div class="ar">إجمالي الخصم</div><div class="en">Total Discount</div></div>
         <div class="tot-amt" style="color:#dc2626">-${totalDiscount.toFixed(3)} QAR</div>
+      </div>`:''}
+      ${codeDiscount>0?`<div class="tot-row">
+        <div class="tot-lbl"><div class="ar">خصم كود الخصم</div><div class="en">Discount Code</div></div>
+        <div class="tot-amt" style="color:#dc2626">-${codeDiscount.toFixed(3)} QAR</div>
       </div>`:''}
       <div class="grand-row">
         <div class="grand-lbl">
@@ -6041,7 +6052,20 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
   // service group (general/unspecified) always count, since there's no
   // checkbox for them to opt out with. Pass itemType ('part'|'labor') to
   // narrow it to just that column's payment row.
+  // Flat discounts stored on the order (staff extra discount + the customer's
+  // discount code) — spread proportionally across parts/labor, same as the
+  // admin and the payment functions do.
+  const orderFlatDiscount = (order) => Number(order?.extra_discount_amount || 0) + Number(order?.code_discount_amount || 0);
   const selectedQuotationTotal = (order, itemType = null) => {
+    const allItems = rawSelectedItemsTotal(order, null);
+    const flat = Math.min(orderFlatDiscount(order), allItems);
+    const keep = allItems > 0 ? 1 - flat / allItems : 1;
+    if (itemType) return rawSelectedItemsTotal(order, itemType) * keep;
+    const pickupTowingAmount = (order?.towing_required && order?.pickup_method === 'flatbed') ? Number(order?.flatbed_price || 0) : 0;
+    const returnTowingAmount = (order?.return_towing_required && order?.return_pickup_method === 'flatbed') ? Number(order?.return_flatbed_price || 0) : 0;
+    return allItems * keep + pickupTowingAmount + returnTowingAmount;
+  };
+  const rawSelectedItemsTotal = (order, itemType = null) => {
     const itemsTotal = (order?.order_items || [])
       .filter(it => it.visible_to_customer !== false && (!itemType || it.item_type === itemType))
       .reduce((sum, it) => {
@@ -6058,10 +6082,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
     // The flatbed fee (if any) folds into the overall total — but only the
     // grand total, never the per-type ('part'/'labor') breakdown it's asked
     // for elsewhere, since towing is neither.
-    if (itemType) return itemsTotal;
-    const pickupTowingAmount = (order?.towing_required && order?.pickup_method === 'flatbed') ? Number(order?.flatbed_price || 0) : 0;
-    const returnTowingAmount = (order?.return_towing_required && order?.return_pickup_method === 'flatbed') ? Number(order?.return_flatbed_price || 0) : 0;
-    return itemsTotal + pickupTowingAmount + returnTowingAmount;
+    return itemsTotal;
   };
   // Same inclusion rule as selectedQuotationTotal above, but sums the
   // discount amount taken off each included line instead of its net total.
@@ -7146,8 +7167,9 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                             const returnTowingAmount = (relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed') ? Number(relOrd.return_flatbed_price||0) : 0;
                             const towingAmount = pickupTowingAmount + returnTowingAmount;
                             const grandTotal = selectedQuotationTotal(relOrd);
-                            const servicesTotal = grandTotal - towingAmount;
-                            const totalDiscount = selectedQuotationDiscount(relOrd);
+                            const servicesTotal = rawSelectedItemsTotal(relOrd);
+                            const codeDiscountAmt = Math.min(Number(relOrd.code_discount_amount || 0), rawSelectedItemsTotal(relOrd));
+                            const totalDiscount = selectedQuotationDiscount(relOrd) + Math.min(Number(relOrd.extra_discount_amount || 0), rawSelectedItemsTotal(relOrd));
                             return (
                               <div className="rounded-xl px-3 py-2.5 space-y-1.5" style={{ background:'rgba(0,0,0,0.08)' }}>
                                 {towingAmount > 0 && (
@@ -7175,6 +7197,12 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                                   <div className="flex items-center justify-between text-sm">
                                     <span style={{ color:'#dc2626' }}>{isRtl?'إجمالي الخصم':'Total Discount'}</span>
                                     <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{totalDiscount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                  </div>
+                                )}
+                                {codeDiscountAmt > 0 && (
+                                  <div className="flex items-center justify-between text-sm">
+                                    <span style={{ color:'#dc2626' }}>🎟️ {isRtl?'خصم كود الخصم':'Discount Code'}</span>
+                                    <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{codeDiscountAmt.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
                                   </div>
                                 )}
                                 <div className="flex items-center justify-between">
@@ -7227,7 +7255,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                               later decision change would leave an already-applied discount
                               amount stale against a now-different total) and only while there's
                               still something left to pay. */}
-                          {relOrd.customer_approved && !(Number(relOrd.extra_discount_amount)>0) && (() => {
+                          {relOrd.customer_approved && !(Number(relOrd.code_discount_amount)>0) && (() => {
                             const paidFromPayments = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
                             const pendingExcessRaw = (relOrd.wallet_transactions || [])
                               .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
@@ -9242,8 +9270,10 @@ function HistoryOrderDetail({ jobCard, order, car, appt, profile, isRtl, tr, ope
   const pickupTowingAmount = (order?.towing_required && order?.pickup_method === 'flatbed') ? Number(order?.flatbed_price || 0) : 0;
   const returnTowingAmount = (order?.return_towing_required && order?.return_pickup_method === 'flatbed') ? Number(order?.return_flatbed_price || 0) : 0;
   const towingAmount = pickupTowingAmount + returnTowingAmount;
-  const grandTotal = totalParts + totalLabor + towingAmount;
-  const totalDiscount = approvedItems.reduce((s,i) => s + Number(i.sell_price||0) * Number(i.quantity||1) * Math.min(Number(i.discount_pct||0),100)/100, 0);
+  const extraDiscountAmt = Math.min(Number(order?.extra_discount_amount || 0), totalParts + totalLabor);
+  const codeDiscountAmt = Math.min(Number(order?.code_discount_amount || 0), totalParts + totalLabor - extraDiscountAmt);
+  const grandTotal = totalParts + totalLabor + towingAmount - extraDiscountAmt - codeDiscountAmt;
+  const totalDiscount = approvedItems.reduce((s,i) => s + Number(i.sell_price||0) * Number(i.quantity||1) * Math.min(Number(i.discount_pct||0),100)/100, 0) + extraDiscountAmt;
   const totalPaid = (order?.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
   const remaining = grandTotal - totalPaid;
   const rejectedNames = [...new Set(rejectedItems.map(groupKeyOf).filter(Boolean))];
@@ -9287,6 +9317,12 @@ function HistoryOrderDetail({ jobCard, order, car, appt, profile, isRtl, tr, ope
             <div className="flex items-center justify-between text-xs">
               <span style={{ color:'#dc2626' }}>{isRtl?'إجمالي الخصم':'Total Discount'}</span>
               <span className="font-bold" style={{ color:'#dc2626' }}>-{totalDiscount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+            </div>
+          )}
+          {codeDiscountAmt > 0 && (
+            <div className="flex items-center justify-between text-xs">
+              <span style={{ color:'#dc2626' }}>🎟️ {isRtl?'خصم كود الخصم':'Discount Code'}</span>
+              <span className="font-bold" style={{ color:'#dc2626' }}>-{codeDiscountAmt.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
             </div>
           )}
           <div className="flex items-center justify-between text-sm pt-1.5 mt-1" style={{ borderTop:`1px dashed ${C.border}` }}>
