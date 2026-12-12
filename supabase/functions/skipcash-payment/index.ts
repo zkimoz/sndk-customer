@@ -59,8 +59,17 @@ function computeAmountDueQAR(order: any, types: string[]): number {
         return decisions[key] === "approved" ? sum + lt : sum;
       }, 0);
 
-  const partsTotal = totalFor("part");
-  const laborTotal = totalFor("labor");
+  // Flat extra discount (staff-entered or a redeemed discount code) is stored
+  // separately from the line items — spread it across parts/labor the same
+  // way the admin quotation does, so the charged amount matches what the
+  // customer sees.
+  const rawParts = totalFor("part");
+  const rawLabor = totalFor("labor");
+  const rawTotal = rawParts + rawLabor;
+  const extraDiscount = Math.max(0, Math.min(Number(order.extra_discount_amount || 0), rawTotal));
+  const keepRatio = rawTotal > 0 ? 1 - extraDiscount / rawTotal : 1;
+  const partsTotal = rawParts * keepRatio;
+  const laborTotal = rawLabor * keepRatio;
   const pendingExcessForGating = ((order.wallet_transactions || []) as any[])
     .filter((w) => w.type === "overpayment_credit" && w.status === "pending")
     .reduce((s: number, w: any) => s + Number(w.amount || 0), 0);
@@ -87,7 +96,7 @@ async function loadOwnedOrder(userClient: any, orderId: string) {
 
   const { data: order } = await adminClient
     .from("orders")
-    .select("id, appointment_id, service_decisions, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name), payments(amount, purpose)")
+    .select("id, appointment_id, service_decisions, extra_discount_amount, flatbed_price, pickup_method, return_flatbed_price, return_pickup_method, order_items(item_type, sell_price, quantity, discount_pct, service_name), payments(amount, purpose)")
     .eq("id", orderId)
     .maybeSingle();
   if (!order) return { error: jsonResponse({ error: "Order not found" }, 404) };
