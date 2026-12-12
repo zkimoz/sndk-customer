@@ -12106,6 +12106,8 @@ const AUTH_ERROR_RULES = [
   [/password should be at least|password is too short/i, 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل', 'Password must be at least 6 characters'],
   [/unable to validate email|invalid email|email address .* is invalid/i, 'صيغة البريد الإلكتروني غير صحيحة', 'The email address is not valid'],
   [/for security purposes|rate limit|too many requests/i, 'يرجى الانتظار قليلاً ثم المحاولة مرة أخرى', 'Please wait a moment and try again'],
+  [/error sending|sending (confirmation|recovery|magic link)? ?e?mail|smtp/i, 'تعذّر إرسال رسالة التأكيد إلى بريدك الإلكتروني حاليًا، يُرجى المحاولة مرة أخرى بعد دقيقة', "We couldn't send the confirmation email right now — please try again in a minute"],
+  [/database error saving new user|database error/i, 'تعذّر إنشاء الحساب حاليًا، يُرجى المحاولة مرة أخرى بعد قليل', "We couldn't create the account right now — please try again shortly"],
   [/network request failed|failed to fetch|network/i, 'تعذّر الاتصال بالإنترنت، يرجى التحقق من الاتصال', 'No internet connection, please check and try again'],
 ];
 function authErrorText(message, isRtl, fallback) {
