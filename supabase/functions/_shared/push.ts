@@ -8,7 +8,7 @@ const VAPID_PUBLIC_KEY = "BI7jNwdDx9eYM2bVIWSytWhDiZcmYI_8HFYc4fqF97vbej-zxPIXfS
 const VAPID_PRIVATE_KEY = Deno.env.get("VAPID_PRIVATE_KEY")!;
 
 let vapidConfigured = false;
-function ensureVapid() {
+export function ensureVapid() {
   if (vapidConfigured) return;
   webpush.setVapidDetails("mailto:karimfahmy255@gmail.com", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
   vapidConfigured = true;
@@ -34,7 +34,7 @@ let cachedFcmToken: { token: string; exp: number } | null = null;
 
 // Exchanges the Firebase service account key for a short-lived OAuth2 access
 // token (FCM's HTTP v1 API has no long-lived server key like the legacy API).
-async function getFcmAccessToken(sa: any): Promise<string> {
+export async function getFcmAccessToken(sa: any): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   if (cachedFcmToken && cachedFcmToken.exp > now + 60) return cachedFcmToken.token;
 
@@ -68,7 +68,7 @@ async function getFcmAccessToken(sa: any): Promise<string> {
   return data.access_token;
 }
 
-async function sendFcm(supabase: any, projectId: string, accessToken: string, token: string, title: string, body: string, url: string) {
+export async function sendFcm(supabase: any, projectId: string, accessToken: string, token: string, title: string, body: string, url: string) {
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
     method: "POST",
     headers: { "Authorization": `Bearer ${accessToken}`, "Content-Type": "application/json" },
