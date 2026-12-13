@@ -13,7 +13,7 @@ const CUSTOMER_FROM_EMAIL = Deno.env.get("CUSTOMER_FROM_EMAIL") || "SNDK <norepl
 // opted in individually via notify_email in الموظفين.
 const DEPARTMENT_EMAILS = ["info@sndkqa.com", "workshop@sndkqa.com", "customerservice@sndkqa.com"];
 const STAFF_EVENTS = new Set(["quotation_approved", "new_booking", "payment_received", "payment_method_chosen", "part_request_created", "part_order_payment_method_chosen", "part_order_payment_received", "wallet_topup_received"]);
-const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started", "request_cancelled"]);
+const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started", "request_cancelled", "jc_approval_reminder", "jc_payment_reminder", "po_payment_reminder"]);
 
 // Short, Arabic-only push body per customer event — the subject line
 // already built above (bi(ar, en)) supplies the push title (its Arabic
@@ -33,6 +33,9 @@ const PUSH_BODY_AR: Record<string, string> = {
   review_reminder: "قيّم خدمتك الأخيرة معنا ⭐",
   tracking_started: "تتبع سيارتك متاح الآن 🚗",
   request_cancelled: "تم إلغاء طلبك",
+  jc_approval_reminder: "عرض السعر بانتظار موافقتك",
+  jc_payment_reminder: "تذكير بالدفع",
+  po_payment_reminder: "تذكير بالدفع",
 };
 
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -101,6 +104,7 @@ serve(async (req) => {
     let html = "";
     let resolvedCustomerId = customerId;
     let resolvedJobNumber = jobNumber;
+    let customPushBody = "";
 
     if (CUSTOMER_EVENTS.has(event)) {
       if (event === "tracking_started") {
@@ -228,8 +232,30 @@ serve(async (req) => {
         html = wrap(bi("تذكير — طلب قطعة غيار بانتظار موافقتك", "Reminder — Spare Part Request Awaiting Your Approval"), [
           [bi("العميل", "Customer"), name],
           [bi("رقم الطلب", "Request Number"), requestNumber],
+          ...(amountQAR != null ? [[bi("المبلغ", "Amount"), `${amountQAR} ر.ق / QAR`] as [string, string]] : []),
           [bi("الإجراء المطلوب", "Action Needed"), bi("يرجى فتح تطبيق سندك لمراجعة السعر والموافقة عليه", "Please open the SNDK app to review and approve the price")],
         ]);
+        customPushBody = `طلب قطع الغيار ${requestNumber || ""} بانتظار موافقتك\nYour spare-parts request ${requestNumber || ""} is awaiting your approval`;
+      } else if (event === "jc_approval_reminder") {
+        subject = bi(`⏰ عرض السعر بانتظار موافقتك — ${jobNumber || ""}`, `Your quotation is awaiting your approval — ${jobNumber || ""}`);
+        html = wrap(bi("تذكير — عرض السعر بانتظار موافقتك", "Reminder — Quotation Awaiting Your Approval"), [
+          [bi("العميل", "Customer"), name],
+          [bi("رقم أمر الشغل", "Job Number"), jobNumber],
+          ...(amountQAR != null ? [[bi("قيمة عرض السعر", "Quotation Total"), `${amountQAR} ر.ق / QAR`] as [string, string]] : []),
+        ], bi("يرجى فتح تطبيق سندك أو الموقع لمراجعة عرض السعر والموافقة عليه.", "Please open the SNDK app or website to review and approve the quotation."));
+        customPushBody = `عرض السعر لأمر الشغل ${jobNumber || ""} بانتظار موافقتك\nYour quotation for job card ${jobNumber || ""} is awaiting your approval`;
+      } else if (event === "jc_payment_reminder" || event === "po_payment_reminder") {
+        const isJc = event === "jc_payment_reminder";
+        const ref = isJc ? jobNumber : requestNumber;
+        subject = bi(`💳 تذكير بالدفع — ${ref || ""}`, `Payment reminder — ${ref || ""}`);
+        html = wrap(bi("تذكير بالدفع", "Payment Reminder"), [
+          [bi("العميل", "Customer"), name],
+          [isJc ? bi("رقم أمر الشغل", "Job Number") : bi("رقم الطلب", "Request Number"), ref],
+          [bi("المبلغ المتبقي", "Amount Due"), amountQAR != null ? `${amountQAR} ر.ق / QAR` : ""],
+        ], bi("يمكنك الدفع بسهولة من تطبيق سندك أو الموقع.", "You can pay easily from the SNDK app or website."));
+        const arRef = isJc ? `أمر الشغل ${ref || ""}` : `طلب قطع الغيار ${ref || ""}`;
+        const enRef = isJc ? `job card ${ref || ""}` : `spare-parts request ${ref || ""}`;
+        customPushBody = `يتبقى مبلغ ${amountQAR ?? ""} ر.ق على ${arRef}، يمكنك الدفع من التطبيق\n${amountQAR ?? ""} QAR is still due on ${enRef} — you can pay in the app`;
       } else if (event === "review_reminder") {
         // review_reminder is the one link in the whole app meant to work with
         // no login at all (see submit_public_review) — points at the
@@ -284,7 +310,7 @@ serve(async (req) => {
           : isPartEvent && requestNumber ? `/?pr=${encodeURIComponent(requestNumber)}`
           : resolvedJobNumber ? `/?jc=${encodeURIComponent(resolvedJobNumber)}`
           : "/";
-        sendPushToUser(supabase, resolvedCustomerId, pushTitle, PUSH_BODY_AR[event], pushUrl).catch(() => {});
+        await sendPushToUser(supabase, resolvedCustomerId, pushTitle, customPushBody || PUSH_BODY_AR[event], pushUrl).catch(() => {});
       }
     } else if (event === "visitor_arrived") {
       // Push-only, no email — unlike every other STAFF_EVENTS entry, this
