@@ -93,7 +93,7 @@ serve(async (req) => {
       event, jobNumber, customerName, serviceLabel, carLabel, appointmentDate, appointmentTime,
       customerId, statusLabelAr, statusLabelEn, invoicePdfBase64, invoiceFilename,
       amountQAR, methodAr, methodEn, receiptUrl, requestNumber, reviewToken,
-      jobCardId, leg, country, city, platform, customerNotes, appointmentId,
+      jobCardId, leg, country, city, platform, customerNotes, notificationId,
     } = await req.json();
 
     let recipients: string[] = [];
@@ -306,35 +306,27 @@ serve(async (req) => {
       return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
         headers: { "Content-Type": "application/json", ...CORS_HEADERS },
       });
-    } else if (event === "appointment_cancelled") {
-      // Push-only to staff who opted in (Pocket), fired by a DB trigger when a
-      // customer cancels a booking/quote request. Anon-key caller, so nothing
-      // from the body is trusted except the id: the appointment must really be
-      // customer-cancelled within the last few minutes, and every detail shown
-      // is read from the database.
-      const { data: appt } = await supabase
-        .from("appointments")
-        .select("id, status, cancelled_by, cancelled_at, is_quote_request, appointment_date, appointment_time, service_type, profiles(full_name), cars(car_type, car_category, production_year)")
-        .eq("id", appointmentId)
+    } else if (event === "staff_notification") {
+      // Pocket push for one staff_notifications row, fired by its insert
+      // trigger. Only the id comes from the caller: the row is claimed
+      // atomically (pushed_at) so it can never be pushed twice, and must be
+      // fresh, so replaying an old id does nothing.
+      const { data: n } = await supabase
+        .from("staff_notifications")
+        .update({ pushed_at: new Date().toISOString() })
+        .eq("id", notificationId)
+        .is("pushed_at", null)
+        .gte("created_at", new Date(Date.now() - 5 * 60 * 1000).toISOString())
+        .select("title, body, link")
         .maybeSingle();
-      const fresh = appt?.cancelled_at && Date.now() - new Date(appt.cancelled_at).getTime() < 5 * 60 * 1000;
-      if (!appt || appt.status !== "cancelled" || appt.cancelled_by !== "customer" || !fresh) {
+      if (!n) {
         return new Response(JSON.stringify({ sent: 0 }), {
           headers: { "Content-Type": "application/json", ...CORS_HEADERS },
         });
       }
-      let services = "";
-      try {
-        const arr = JSON.parse(appt.service_type || "[]");
-        services = (Array.isArray(arr) ? arr : []).map((x: { name?: string }) => x?.name).filter(Boolean).join("، ");
-      } catch { services = String(appt.service_type || ""); }
-      const name = (appt.profiles as { full_name?: string } | null)?.full_name || "عميل";
-      const kind = appt.is_quote_request ? "طلب السعر" : "الموعد";
-      const when = !appt.is_quote_request && appt.appointment_date ? ` — ${appt.appointment_date}${appt.appointment_time ? ` ${appt.appointment_time}` : ""}` : "";
-      const body = `${name} ألغى ${kind}${when}${services ? `\n${services.slice(0, 120)}` : ""}`;
       const { data: optedIn } = await supabase.from("profiles").select("id").eq("notify_staff_push", true);
-      await Promise.all((optedIn || []).map((s: { id: string }) =>
-        sendPushToUser(supabase, s.id, "❌ إلغاء من العميل", body, "pocket://appointments", "pocket").catch(() => {})));
+      await Promise.all((optedIn || []).map((st: { id: string }) =>
+        sendPushToUser(supabase, st.id, n.title, n.body || "", n.link || undefined, "pocket").catch(() => {})));
       return new Response(JSON.stringify({ sent: (optedIn || []).length }), {
         headers: { "Content-Type": "application/json", ...CORS_HEADERS },
       });
@@ -396,13 +388,15 @@ serve(async (req) => {
         : event.startsWith("part_") && requestNumber ? `pocket://part/${encodeURIComponent(requestNumber)}`
         : jobNumber ? `pocket://job/${encodeURIComponent(jobNumber)}`
         : undefined;
+      // Recorded in the staff notification feed (admin bell + popup); the
+      // row's insert trigger sends the Pocket push. new_booking and
+      // part_request_created are recorded by DB triggers on the rows
+      // themselves, so they're skipped here to avoid duplicates.
       const push = staffPush[event];
-      if (push) {
+      if (push && event !== "new_booking" && event !== "part_request_created") {
         try {
-          const { data: optedIn } = await supabase.from("profiles").select("id").eq("notify_staff_push", true);
-          await Promise.all((optedIn || []).map((s: { id: string }) =>
-            sendPushToUser(supabase, s.id, push[0], push[1], pushUrl, "pocket").catch(() => {})));
-        } catch { /* push is best-effort */ }
+          await supabase.from("staff_notifications").insert({ event, title: push[0], body: push[1], link: pushUrl ?? null });
+        } catch { /* best-effort */ }
       }
 
       if (event === "quotation_approved") {
