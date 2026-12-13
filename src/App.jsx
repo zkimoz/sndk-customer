@@ -3892,6 +3892,8 @@ function PublicQuickQuoteView({ isRtl, user, token, onNeedsAuth, onApproved, car
 }
 
 function openQuotationPDF(order, linked, profile, jobCard, carBrands = [], carCategories = []) {
+  // billed_to: who the document was issued to, frozen when the car changed owner.
+  profile = linked?.billed_to || profile;
   const isApproved = !!order.customer_approved;
   const approvalDate = order.approved_at
     ? new Date(order.approved_at).toLocaleString('ar-QA', { dateStyle:'long', timeStyle:'short' }) : '';
@@ -4223,6 +4225,7 @@ ${isApproved ? `
 // builders between the two apps the same way printJobCard/printInvoice/
 // printTaxInvoice already are, rather than sharing a module).
 function openPartsQuotePDF(partOrder, profile, carBrands = [], carCategories = []) {
+  profile = partOrder?.billed_to || profile;
   const allItems = sortPartItems(partOrder.part_order_items, 'ar');
   const decisions = partOrder.item_decisions || {};
   const isApproved = !!partOrder.customer_approved_at;
@@ -4399,6 +4402,7 @@ ${isApproved ? `
 // Mirrors sndk-admin's printTaxInvoice exactly, so the invoice the customer sees
 // is the same document staff see — same layout, colors, grouping and stamp.
 function printCustomerInvoice(jobCard, appt, order, profile, brandsData = [], catsData = []) {
+  profile = appt?.billed_to || profile;
   const car     = appt?.cars || {};
   const allItems = (order?.order_items || []).filter(it => it.visible_to_customer !== false);
   const decided  = !!order?.customer_approved || !!order?.customer_rejected;
