@@ -8393,15 +8393,39 @@ function HomeView({ lang, tr, isRtl, onBookNow, goServices, serviceCategories, a
 function PublicReviewsSection({ isRtl }) {
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showAll, setShowAll] = useState(false);
 
+  // public_reviews() collapses copies of the same review (one customer rating
+  // several of their job cards with the same stars + comment) into one, and
+  // returns the overall count/average over those de-duplicated reviews.
+  // Staff still see every per-job-card row in the admin panel.
   useEffect(() => {
-    supabase.from('reviews').select('rating, comment, reviewer_display_name, staff_reply, created_at, car_label')
-      .eq('is_public', true).order('created_at', { ascending: false }).limit(6)
-      .then(({ data }) => { setReviews(data || []); setLoading(false); });
+    supabase.rpc('public_reviews').then(({ data }) => { setReviews(data || []); setLoading(false); });
   }, []);
 
   if (loading || reviews.length === 0) return null;
-  const avg = (reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1);
+  const avg = Number(reviews[0].avg_rating).toFixed(1);
+  const total = reviews[0].total_count;
+
+  const card = (r, i) => (
+    <div key={i} className="rounded-2xl p-4" style={{ background:C.panel, border:`1px solid ${C.border}` }}>
+      <div className="flex items-center justify-between mb-1.5">
+        <div className="min-w-0">
+          <span className="text-sm font-bold" style={{ color:C.text }}>{r.reviewer_display_name}</span>
+          {r.car_label && <span className="text-xs block" style={{ color:C.muted }}>{r.car_label}</span>}
+        </div>
+        <div className="flex flex-shrink-0">
+          {[1,2,3,4,5].map(n => <Star key={n} size={12} style={{ color:n<=r.rating?C.gold:C.border }} fill={n<=r.rating?C.gold:'none'}/>)}
+        </div>
+      </div>
+      {r.comment && <p className="text-sm" style={{ color:C.muted }}>{r.comment}</p>}
+      {r.staff_reply && (
+        <p className="text-xs mt-2 pt-2" style={{ color:C.gold, borderTop:`1px solid ${C.border}` }}>
+          {isRtl ? 'رد سندك: ' : "SNDK's reply: "}{r.staff_reply}
+        </p>
+      )}
+    </div>
+  );
 
   return (
     <div>
@@ -8410,29 +8434,38 @@ function PublicReviewsSection({ isRtl }) {
         <div className="flex items-center gap-1">
           <Star size={14} style={{ color:C.gold }} fill={C.gold}/>
           <span className="text-sm font-black" style={{ color:C.text }}>{avg}</span>
+          <span className="text-xs" style={{ color:C.muted }}>({total})</span>
         </div>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {reviews.map((r, i) => (
-          <div key={i} className="rounded-2xl p-4" style={{ background:C.panel, border:`1px solid ${C.border}` }}>
-            <div className="flex items-center justify-between mb-1.5">
-              <div className="min-w-0">
-                <span className="text-sm font-bold" style={{ color:C.text }}>{r.reviewer_display_name}</span>
-                {r.car_label && <span className="text-xs block" style={{ color:C.muted }}>{r.car_label}</span>}
-              </div>
-              <div className="flex flex-shrink-0">
-                {[1,2,3,4,5].map(n => <Star key={n} size={12} style={{ color:n<=r.rating?C.gold:C.border }} fill={n<=r.rating?C.gold:'none'}/>)}
-              </div>
-            </div>
-            {r.comment && <p className="text-sm" style={{ color:C.muted }}>{r.comment}</p>}
-            {r.staff_reply && (
-              <p className="text-xs mt-2 pt-2" style={{ color:C.gold, borderTop:`1px solid ${C.border}` }}>
-                {isRtl ? 'رد سندك: ' : "SNDK's reply: "}{r.staff_reply}
-              </p>
-            )}
-          </div>
-        ))}
+        {reviews.slice(0, 5).map(card)}
       </div>
+      {reviews.length > 5 && (
+        <button onClick={() => setShowAll(true)} className="w-full mt-3 py-3 rounded-2xl text-sm font-bold"
+          style={{ border:`1px solid ${C.gold}`, color:C.gold, background:'transparent' }}>
+          {isRtl ? `عرض جميع التقييمات (${total})` : `See all reviews (${total})`}
+        </button>
+      )}
+
+      {showAll && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-end md:items-center justify-center" onClick={() => setShowAll(false)}>
+          <div className="w-full md:max-w-2xl max-h-[88vh] rounded-t-3xl md:rounded-3xl flex flex-col" onClick={e => e.stopPropagation()}
+            style={{ background:C.bg || C.panel, border:`1px solid ${C.border}` }}>
+            <div className="flex items-center justify-between p-4" style={{ borderBottom:`1px solid ${C.border}` }}>
+              <div>
+                <h3 className="font-black text-base" style={{ color:C.text }}>{isRtl ? 'آراء عملائنا' : 'What Our Customers Say'}</h3>
+                <div className="flex items-center gap-1 mt-0.5">
+                  <Star size={13} style={{ color:C.gold }} fill={C.gold}/>
+                  <span className="text-sm font-black" style={{ color:C.text }}>{avg}</span>
+                  <span className="text-xs" style={{ color:C.muted }}>· {isRtl ? `${total} تقييم` : `${total} reviews`}</span>
+                </div>
+              </div>
+              <button onClick={() => setShowAll(false)} className="p-2 rounded-full" style={{ color:C.muted }}><X size={20}/></button>
+            </div>
+            <div className="overflow-y-auto p-4 space-y-3">{reviews.map(card)}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
