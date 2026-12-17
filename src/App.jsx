@@ -3188,6 +3188,21 @@ const TRACKING_STAGE_LABELS = {
 // Request-level parts progress (tracking is set once per request — see
 // sndk-admin PartOrdersView). Four steps the customer can read at a glance;
 // customs and the courier's own checkpoints show as the caption under it.
+// "Add to calendar" for an upcoming booked appointment (not quote-only, not
+// past, not cancelled/completed) — same .ics endpoint as the booking
+// confirmation screen (api/calendar-event.ics.js).
+function appointmentCalendarUrl(a, isRtl) {
+  if (!a?.appointment_date || !/^\d{2}:\d{2}$/.test(a?.appointment_time || '') || a.is_quote_request) return null;
+  if (['cancelled','completed'].includes(a.status)) return null;
+  const todayQa = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+  if (a.appointment_date < todayQa) return null;
+  return `https://www.sndkqa.com/api/calendar-event.ics?${new URLSearchParams({
+    title: isRtl ? 'موعد سندك لصيانة السيارة' : 'SNDK Car Service Appointment',
+    date: a.appointment_date, time: a.appointment_time, durationMinutes: '60',
+    location: isRtl ? 'سندك - قطر' : 'SNDK - Qatar',
+  }).toString()}`;
+}
+
 function partsProgress(po) {
   if (!po || ['cancelled','declined'].includes(po.status)) return null;
   const items = po.part_order_items || [];
@@ -6784,7 +6799,14 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                       {a.customer_notes && <p className="text-sm italic" style={{ color:cc.sub }}>{a.customer_notes}</p>}
                       {/* Cancel button (only if not cancelled and no job card) */}
                       {a.status !== 'cancelled' && a.status !== 'completed' && (
-                        <div className="pt-1">
+                        <div className="pt-1 flex flex-wrap gap-2">
+                          {appointmentCalendarUrl(a, isRtl) && (
+                            <a href={appointmentCalendarUrl(a, isRtl)}
+                              className="flex items-center gap-1.5 text-sm font-bold px-3 py-1.5 rounded-xl border transition-all"
+                              style={{ borderColor:`${cc.fg}55`, color:cc.fg, background:`${cc.fg}14` }}>
+                              <CalendarPlus size={12}/>{isRtl ? 'إضافة الموعد للتقويم' : 'Add to Calendar'}
+                            </a>
+                          )}
                           <button onClick={() => cancelAppt(a)} disabled={cancellingId === a.id}
                             className="flex items-center gap-1.5 text-sm font-bold px-3 py-1.5 rounded-xl border transition-all disabled:opacity-50"
                             style={{ borderColor:'rgba(239,68,68,0.4)', color:'#ef4444', background:'rgba(239,68,68,0.12)' }}>
