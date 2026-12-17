@@ -12154,6 +12154,28 @@ function authErrorText(message, isRtl, fallback) {
   return isRtl && /[A-Za-z]/.test(msg) && !/[\u0600-\u06FF]/.test(msg) ? fallback : msg;
 }
 
+// Catches common email-domain typos at signup (gamil.com, gmail.con,
+// hotmaio.con, outlook.comj …) — those accounts can never receive the
+// confirmation email. Returns the corrected address, or null.
+const EMAIL_KNOWN_DOMAINS = ['gmail.com','hotmail.com','outlook.com','yahoo.com','icloud.com','live.com','me.com','msn.com'];
+const EMAIL_LEGIT_DOMAINS = new Set([...EMAIL_KNOWN_DOMAINS, 'mail.com','email.com','ymail.com','gmx.com','aol.com','qq.com','mac.com','outlook.sa','hotmail.co.uk','yahoo.co.uk','live.co.uk','hotmail.fr','yahoo.fr','proton.me','protonmail.com']);
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function emailTypoSuggestion(email) {
+  const m = String(email || '').trim().toLowerCase().match(/^([^@\s]+)@([^@\s]+)$/);
+  if (!m) return null;
+  const [, local, domain] = m;
+  if (EMAIL_LEGIT_DOMAINS.has(domain)) return null;
+  let best = null, bestD = 3;
+  for (const k of EMAIL_KNOWN_DOMAINS) { const dd = editDistance(domain, k); if (dd < bestD) { best = k; bestD = dd; } }
+  return best ? `${local}@${best}` : null;
+}
+
 function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferralCode }) {
   const [email, setEmail]         = useState(() => localStorage.getItem('sndk_saved_email') || '');
   // "Remember me" only remembers the email (a low-risk convenience) — the
@@ -12182,6 +12204,36 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
   const [showPw, setShowPw] = useState(false);
   const [emailExists, setEmailExists] = useState(false);
   const isSignUp = mode === 'signup';
+  const emailSuggestion = isSignUp ? emailTypoSuggestion(email) : null;
+  // Resend the confirmation email (signup done screen, or a sign-in that
+  // failed with "email not confirmed"). 60 s cooldown — Supabase rate-limits.
+  const [needsConfirm, setNeedsConfirm] = useState(false);
+  const [resendState, setResendState] = useState(''); // '' | 'sending' | 'sent' | 'error'
+  const [resendWait, setResendWait] = useState(0);
+  useEffect(() => {
+    if (resendWait <= 0) return;
+    const t = setTimeout(() => setResendWait(w => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendWait]);
+  const resendConfirmation = async () => {
+    if (!email.trim() || resendWait > 0 || resendState === 'sending') return;
+    setResendState('sending');
+    const { error: rErr } = await supabase.auth.resend({ type: 'signup', email: email.trim() });
+    setResendState(rErr && rErr.status !== 429 ? 'error' : 'sent');
+    setResendWait(60);
+  };
+  const resendBlock = (
+    <div className="space-y-1.5 text-center">
+      <button type="button" onClick={resendConfirmation} disabled={resendWait > 0 || resendState === 'sending'}
+        className="text-sm font-bold underline disabled:opacity-50 disabled:no-underline" style={{ color:'#722F37' }}>
+        {resendState === 'sending' ? (isRtl ? 'جارٍ الإرسال…' : 'Sending…')
+          : resendWait > 0 ? (isRtl ? `إعادة الإرسال بعد ${resendWait} ثانية` : `Resend in ${resendWait}s`)
+          : (isRtl ? 'لم تصلك الرسالة؟ إعادة إرسال رسالة التفعيل' : "Didn't get it? Resend the confirmation email")}
+      </button>
+      {resendState === 'sent' && <p className="text-xs" style={{ color:C.muted }}>{isRtl ? 'تمت إعادة الإرسال. يُرجى تفقّد صندوق الوارد ومجلد البريد غير المرغوب فيه (Junk).' : 'Sent again. Please check your inbox and Junk folder.'}</p>}
+      {resendState === 'error' && <p className="text-xs" style={{ color:'#f87171' }}>{isRtl ? 'تعذّرت إعادة الإرسال، يُرجى المحاولة لاحقًا أو التواصل مع خدمة العملاء.' : "Couldn't resend — please try later or contact customer service."}</p>}
+    </div>
+  );
 
   const inp = { background:C.input, border:`1px solid ${C.border}`, color:C.text };
 
@@ -12215,7 +12267,11 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
 
   // ── sign in / sign up submit ──
   const handleSubmit = async e => {
-    e.preventDefault(); setError(''); setEmailExists(false); setLoading(true);
+    e.preventDefault(); setError(''); setEmailExists(false); setNeedsConfirm(false);
+    if (isSignUp && emailSuggestion && !window.confirm(isRtl
+      ? `يبدو أن البريد الإلكتروني مكتوب بشكل غير صحيح.\nهل تقصد ${emailSuggestion}؟\n\nاضغط "إلغاء" لتصحيحه، أو "موافق" للمتابعة بـ ${email.trim()}`
+      : `This email looks mistyped.\nDid you mean ${emailSuggestion}?\n\nPress Cancel to fix it, or OK to continue with ${email.trim()}`)) return;
+    setLoading(true);
     try {
       if (isSignUp) {
         // Phone is optional at signup (Apple Guideline 5.1.1(v) — data must
@@ -12253,7 +12309,10 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
         setDone(true);
       } else {
         const { error:signInErr } = await supabase.auth.signInWithPassword({ email, password });
-        if (signInErr) throw signInErr;
+        if (signInErr) {
+          if (/email not confirmed/i.test(signInErr.message || '')) setNeedsConfirm(true);
+          throw signInErr;
+        }
         if (rememberMe) {
           localStorage.setItem('sndk_saved_email', email);
         } else {
@@ -12372,6 +12431,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
           <div className="py-6 text-center space-y-3">
             <CheckCircle2 size={48} color="#722F37" className="mx-auto"/>
             <p className={`${C.selectCls} font-semibold`}>{tr.confirmEmailMsg}</p>
+            {resendBlock}
             <button onClick={()=>setMode(null)} className="w-full py-3 rounded-xl font-black text-sm mt-2" style={{ background:'#722F37', color:'#ffffff' }}>OK</button>
           </div>
 
@@ -12413,6 +12473,13 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
               <label className={labelCls} style={{ color:'rgba(114,47,55,0.75)' }}>{tr.email}</label>
               <input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder={tr.emailPh} className={C.inputCls} style={inp}
                 onFocus={e=>e.target.style.borderColor='#722F37'} onBlur={e=>e.target.style.borderColor=C.border}/>
+              {emailSuggestion && (
+                <p className="text-xs font-bold mt-1.5" style={{ color:'#d97706' }}>
+                  {isRtl ? 'هل تقصد ' : 'Did you mean '}
+                  <button type="button" onClick={() => setEmail(emailSuggestion)} className="underline" dir="ltr">{emailSuggestion}</button>
+                  {isRtl ? '؟' : '?'}
+                </p>
+              )}
             </div>
             <div>
               <div className="flex items-center justify-between mb-1.5">
@@ -12443,6 +12510,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
               </label>
             )}
             {error&&<p className="text-sm text-center py-1 rounded-lg" style={{ color:'#f87171', background:'rgba(248,113,113,0.1)' }}>{error}</p>}
+            {needsConfirm && !isSignUp && resendBlock}
             <button type="submit" disabled={loading}
               className="w-full py-3.5 rounded-xl font-black text-sm transition-all flex items-center justify-center gap-2"
               style={{ background:'#722F37', color:'#ffffff', opacity:loading?0.7:1 }}>
