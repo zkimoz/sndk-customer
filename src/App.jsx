@@ -3185,6 +3185,107 @@ const TRACKING_STAGE_LABELS = {
   ready: { ar: 'جاهزة للاستلام', en: 'Ready for Pickup' },
 };
 
+// Request-level parts progress (tracking is set once per request — see
+// sndk-admin PartOrdersView). Four steps the customer can read at a glance;
+// customs and the courier's own checkpoints show as the caption under it.
+function partsProgress(po) {
+  if (!po || ['cancelled','declined'].includes(po.status)) return null;
+  const items = po.part_order_items || [];
+  const src = [...items].filter(it => it.tracking_stage)
+    .sort((a, b) => new Date(b.tracking_updated_at || 0) - new Date(a.tracking_updated_at || 0))[0];
+  const stage = src?.tracking_stage;
+  const STEP = { ordered: 0, shipped: 1, customs: 1, arrived: 2, ready: 3 };
+  let step = null;
+  if (po.status === 'delivered') step = 4;
+  else if (stage && stage in STEP) step = STEP[stage];
+  else if (po.status === 'ready') step = 3;
+  else if (po.status === 'sourcing') step = 0;
+  if (step === null) return null;
+  const customSteps = [...(src?.custom_tracking_steps || [])].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const times = [src?.tracking_updated_at, customSteps[customSteps.length - 1]?.created_at, po.status === 'delivered' ? po.delivered_at : null]
+    .filter(Boolean).map(t => new Date(t).getTime());
+  return { step, stage, customSteps, src, lastUpdate: times.length ? new Date(Math.max(...times)) : null, linked: !!po.source_job_card_id };
+}
+function relTimeAr(d, isRtl) {
+  const m = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+  if (isRtl) {
+    if (m < 2) return 'الآن';
+    if (m < 60) return `منذ ${m} ${m <= 10 ? 'دقائق' : 'دقيقة'}`;
+    const h = Math.round(m / 60);
+    if (h < 24) return h === 1 ? 'منذ ساعة' : h === 2 ? 'منذ ساعتين' : `منذ ${h} ${h <= 10 ? 'ساعات' : 'ساعة'}`;
+    const dd = Math.round(h / 24);
+    return dd === 1 ? 'منذ يوم' : dd === 2 ? 'منذ يومين' : `منذ ${dd} ${dd <= 10 ? 'أيام' : 'يومًا'}`;
+  }
+  if (m < 2) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.round(h / 24)}d ago`;
+}
+function PartsProgressBar({ po, isRtl, accent = '#722F37', text = C.text, muted = C.muted, track = 'rgba(148,163,184,0.35)', compact = false, showDetails = false }) {
+  const [open, setOpen] = useState(false);
+  const pr = partsProgress(po);
+  if (!pr) return null;
+  const labels = [
+    isRtl ? 'تم الطلب' : 'Ordered',
+    isRtl ? 'في الطريق' : 'On the way',
+    pr.linked ? (isRtl ? 'وصلت إلى الورشة' : 'At the workshop') : (isRtl ? 'وصلت إلى سندك' : 'At SNDK'),
+    pr.linked ? (isRtl ? 'جاهزة للتركيب' : 'Ready to fit') : (isRtl ? 'جاهزة للاستلام' : 'Ready for pickup'),
+  ];
+  const caption = pr.step === 4 ? (isRtl ? 'تم تسليم القطع ✓' : 'Parts delivered ✓')
+    : pr.stage === 'customs' ? (isRtl ? 'الشحنة في الجمرك حاليًا' : 'The shipment is in customs')
+    : (pr.stage === 'shipped' && pr.customSteps.length) ? pr.customSteps[pr.customSteps.length - 1].text
+    : null;
+  const pct = Math.min(pr.step, 3) / 3 * 100;
+  return (
+    <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+      <div className="relative" style={{ height: compact ? 18 : 22 }}>
+        <div className="absolute top-1/2 -translate-y-1/2 rounded-full" style={{ insetInlineStart: 8, insetInlineEnd: 8, height: 4, background: track }}/>
+        <div className="absolute top-1/2 -translate-y-1/2 rounded-full transition-all duration-700"
+          style={{ insetInlineStart: 8, width: `calc((100% - 16px) * ${pct / 100})`, height: 4, background: accent }}/>
+        <div className="absolute inset-0 flex items-center justify-between">
+          {labels.map((_, i) => {
+            const done = i <= pr.step, current = i === pr.step && pr.step < 4;
+            const size = compact ? 12 : 16;
+            return (
+              <span key={i} className={`rounded-full flex items-center justify-center ${current ? 'animate-pulse' : ''}`}
+                style={{ width: size, height: size, background: done ? accent : '#fff', border: `2px solid ${done ? accent : track}`, boxShadow: current ? `0 0 0 4px ${accent}33` : 'none' }}>
+                {done && !current && <svg width={size - 6} height={size - 6} viewBox="0 0 10 8" fill="none"><path d="M1 4L4 7L9 1" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex justify-between gap-1">
+        {labels.map((l, i) => (
+          <span key={i} className={`${compact ? 'text-[10px]' : 'text-[11px]'} leading-tight text-center`}
+            style={{ width: '25%', color: i <= pr.step ? text : muted, fontWeight: i === pr.step ? 800 : (i < pr.step ? 600 : 500) }}>{l}</span>
+        ))}
+      </div>
+      {(caption || pr.lastUpdate) && (
+        <p className={`${compact ? 'text-[11px]' : 'text-xs'} flex items-center gap-1.5 flex-wrap`} style={{ color: muted }}>
+          {caption && <span className="font-bold" style={{ color: text }} dir="auto">{caption}</span>}
+          {caption && pr.lastUpdate && <span>·</span>}
+          {pr.lastUpdate && <span>{isRtl ? 'آخر تحديث ' : 'Updated '}{relTimeAr(pr.lastUpdate, isRtl)}</span>}
+        </p>
+      )}
+      {showDetails && pr.src?.tracking_stage && (
+        <div>
+          <button type="button" onClick={() => setOpen(v => !v)} className="text-xs font-bold underline" style={{ color: accent }}>
+            {open ? (isRtl ? 'إخفاء تفاصيل التتبع' : 'Hide tracking details') : (isRtl ? 'عرض تفاصيل التتبع' : 'Show tracking details')}
+          </button>
+          {open && (
+            <div className="pt-2">
+              <TrackingTimeline stage={pr.src.tracking_stage} isRtl={isRtl} customSteps={pr.src.custom_tracking_steps}/>
+              {pr.src.tracking_number && <p className="text-xs font-mono mt-1" style={{ color: muted }}>{isRtl ? 'رقم الشحنة' : 'Shipment No.'}: {pr.src.tracking_number}</p>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrackingTimeline({ stage, isRtl, customSteps }) {
   const idx = TRACKING_STAGES.indexOf(stage);
   if (idx === -1) return null;
@@ -3325,6 +3426,13 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
 
           <span className="inline-block px-2.5 py-1 rounded-full text-sm font-bold" style={{ background:st.bg, color:st.text }}>{st.label}</span>
 
+          {partsProgress(po) && (
+            <div className="rounded-xl p-4" style={{ background:C.input, border:`1px solid ${C.gold}35` }}>
+              <p className="text-xs font-bold mb-3" style={{ color:C.muted }}>{isRtl ? 'تتبع الطلب' : 'Order tracking'}</p>
+              <PartsProgressBar po={po} isRtl={isRtl} accent={C.gold} text={C.text} muted={C.muted} showDetails/>
+            </div>
+          )}
+
           {validUntil && (
             <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={validDaysLeft < 2
               ? { background:'rgba(234,179,8,0.15)', color:'#b45309', border:'1px solid rgba(234,179,8,0.4)' }
@@ -3410,17 +3518,6 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                     <div>
                       <p className="text-xs font-bold mb-0.5" style={{ color:C.muted }}>{isRtl?'مدة التوفير':'Availability'}</p>
                       <p className="text-sm" style={{ color:C.text }}>{availabilityEta}</p>
-                    </div>
-                  )}
-                  {it.tracking_stage && (
-                    <div className="pt-2" style={{ borderTop:`1px dashed ${C.gold}25` }}>
-                      <p className="text-xs font-bold mb-2" style={{ color:C.muted }}>{isRtl?'تتبع القطعة':'Part Tracking'}</p>
-                      <TrackingTimeline stage={it.tracking_stage} isRtl={isRtl} customSteps={it.custom_tracking_steps}/>
-                      {it.tracking_number && (
-                        <p className="text-xs font-mono mt-1" style={{ color:C.muted }}>
-                          {isRtl?'رقم الشحنة':'Shipment No.'}: {it.tracking_number}
-                        </p>
-                      )}
                     </div>
                   )}
                 </div>
@@ -6577,6 +6674,11 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
         </div>
         {totalQuoted > 0 && (
           <p className="text-base font-black" style={{ color:C.gold }}>{totalQuoted.toFixed(3)} {isRtl?'ر.ق':'QAR'}</p>
+        )}
+        {partsProgress(po) && (
+          <div className="pt-1">
+            <PartsProgressBar po={po} isRtl={isRtl} accent={cc.fg} text={cc.txt} muted={cc.sub} track={`${cc.txt}30`} compact/>
+          </div>
         )}
         {['priced','awaiting_payment'].includes(po.status) && !po.customer_approved_at && totalQuoted > 0.01 && (
           <p className="text-xs font-bold" style={{ color:cc.fg }}>{isRtl ? '⚠ بانتظار موافقتك وتوقيعك' : '⚠ Awaiting your approval & signature'}</p>
