@@ -218,6 +218,9 @@ serve(async (req) => {
           ...validRow,
           [bi("الإجراء المطلوب", "Action Needed"), bi("يرجى فتح تطبيق سندك لمراجعة السعر والدفع", "Please open the SNDK app to review the price and pay")],
         ]);
+        if (validRow.length) {
+          customPushBody = `تم تسعير طلب قطع الغيار ${requestNumber || ""} — العرض ساري حتى ${validRow[0][1]}\nYour spare-parts request ${requestNumber || ""} has been priced — valid until ${validRow[0][1]}`;
+        }
       } else if (event === "part_request_delivered") {
         subject = bi(`✅ تم تسليم قطعة الغيار — ${requestNumber || ""}`, `Your spare part has been delivered — ${requestNumber || ""}`);
         html = wrap(bi("تم تسليم طلب قطعة الغيار", "Your Spare Part Request Has Been Delivered"), [

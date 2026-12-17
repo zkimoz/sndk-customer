@@ -3266,7 +3266,9 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
     if (po.status === 'priced') patch.status = 'awaiting_payment';
     const { error } = await supabase.from('part_orders').update(patch).eq('id', po.id);
     if (error) {
-      alert((isRtl ? 'فشل حفظ الموافقة: ' : 'Failed to save approval: ') + error.message);
+      alert(/quote_expired/.test(error.message || '')
+        ? (isRtl ? 'انتهت صلاحية عرض السعر هذا، وسيقوم فريقنا بتحديث الأسعار وإرسال عرض جديد إليك قريبًا.' : 'This quote has expired. Our team will update the prices and send you a new quote shortly.')
+        : (isRtl ? 'فشل حفظ الموافقة: ' : 'Failed to save approval: ') + error.message);
       return;
     }
     setLocalApproval({ customer_approved_at: nowIso, approval_signature_data: sigData || null, approval_signed_by: sigName || null });
@@ -3285,8 +3287,14 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
     declined:         { label: isRtl ? 'مرفوض' : 'Declined',                   bg:'rgba(239,68,68,0.15)',   text:'#ef4444' },
   };
   const st = ST[po.status] || ST.pending;
-  const items = sortPartItems(po.part_order_items, lang);
+  // Parts staff marked unavailable have no price and nothing to decide —
+  // shown on their own with the reason, outside approve/reject and totals.
+  const unavailableItems = sortPartItems(po.part_order_items, lang).filter(it => it.is_unavailable);
+  const items = sortPartItems(po.part_order_items, lang).filter(it => !it.is_unavailable);
   const lineTotal = i => Number(i.quoted_sell_price||0)*Number(i.quantity||1);
+  const validUntil = po.status === 'priced' && !isApproved && po.quote_valid_until ? new Date(po.quote_valid_until) : null;
+  const validDaysLeft = validUntil ? (validUntil.getTime() - Date.now()) / 86400000 : null;
+  const fmtValid = d => d.toLocaleDateString(isRtl ? 'ar-QA' : 'en-GB', { timeZone:'Asia/Qatar', weekday:'long', day:'numeric', month:'long' });
   // Before signing, the customer sees what's being asked for in full —
   // decisions only narrow the total down once they're final (signed).
   const approvedItems = isApproved ? items.filter(it => localDecisions[it.id] === 'approved') : items;
@@ -3316,6 +3324,21 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
           </div>
 
           <span className="inline-block px-2.5 py-1 rounded-full text-sm font-bold" style={{ background:st.bg, color:st.text }}>{st.label}</span>
+
+          {validUntil && (
+            <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={validDaysLeft < 2
+              ? { background:'rgba(234,179,8,0.15)', color:'#b45309', border:'1px solid rgba(234,179,8,0.4)' }
+              : { background:C.input, color:C.text, border:`1px solid ${C.gold}35` }}>
+              {validDaysLeft <= 0
+                ? (isRtl ? 'انتهت صلاحية هذا العرض، وسيتم تحديث الأسعار قريبًا.' : 'This quote has expired; prices will be updated shortly.')
+                : (isRtl ? `⏳ هذا العرض ساري حتى ${fmtValid(validUntil)}` : `⏳ This quote is valid until ${fmtValid(validUntil)}`)}
+            </div>
+          )}
+          {!isApproved && ['pending','reviewing'].includes(po.status) && po.quote_expired_at && (
+            <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={{ background:'rgba(59,130,246,0.12)', color:'#2563eb', border:'1px solid rgba(59,130,246,0.3)' }}>
+              {isRtl ? 'انتهت صلاحية عرض السعر السابق، ويعمل فريقنا على تحديث الأسعار. سنُعلمك فور إرسال العرض الجديد.' : 'The previous quote expired and our team is updating the prices. We will notify you as soon as the new quote is ready.'}
+            </div>
+          )}
 
           <div className="space-y-4">
             {approvedItems.map(it => {
@@ -3404,6 +3427,28 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
               );
             })}
           </div>
+
+          {unavailableItems.length > 0 && (
+            <div className="space-y-2">
+              {unavailableItems.map(it => {
+                const reason = it.unavailable_reason?.[lang] || it.unavailable_reason?.ar;
+                return (
+                  <div key={it.id} className="rounded-xl p-4 space-y-1.5" style={{ background:C.input, border:`1px dashed ${C.muted}`, opacity:0.85 }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-bold text-base" style={{ color:C.text }}>
+                        {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}
+                        {Number(it.quantity||1) > 1 && <span style={{ color:C.muted }}> × {it.quantity}</span>}
+                      </p>
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold flex-shrink-0" style={{ background:'rgba(148,163,184,0.2)', color:C.muted }}>
+                        {isRtl ? 'غير متاحة حاليًا' : 'Currently unavailable'}
+                      </span>
+                    </div>
+                    {reason && <p className="text-sm" style={{ color:C.muted }}>{isRtl ? 'السبب: ' : 'Reason: '}{reason}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {rejectedItems.length > 0 && (
             <div className="rounded-xl p-3" style={{ background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.25)' }}>
@@ -3552,7 +3597,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
   }
 
   const isApproved = !!po.customer_approved_at;
-  const items = sortPartItems(po.part_order_items, lang);
+  const items = sortPartItems(po.part_order_items, lang).filter(it => !it.is_unavailable);
   const lineTotal = i => Number(i.quoted_sell_price||0)*Number(i.quantity||1);
   const approvedItems = isApproved ? items.filter(it => (po.item_decisions||{})[it.id] === 'approved') : items;
   const rejectedItems = isApproved ? items.filter(it => (po.item_decisions||{})[it.id] === 'rejected') : [];
@@ -4261,7 +4306,10 @@ ${isApproved ? `
 // printTaxInvoice already are, rather than sharing a module).
 function openPartsQuotePDF(partOrder, profile, carBrands = [], carCategories = []) {
   profile = partOrder?.billed_to || profile;
-  const allItems = sortPartItems(partOrder.part_order_items, 'ar');
+  // Parts staff marked unavailable carry no price — kept out of the priced
+  // table and listed on their own with the reason.
+  const unavailableItems = sortPartItems(partOrder.part_order_items, 'ar').filter(it => it.is_unavailable);
+  const allItems = sortPartItems(partOrder.part_order_items, 'ar').filter(it => !it.is_unavailable);
   const decisions = partOrder.item_decisions || {};
   const isApproved = !!partOrder.customer_approved_at;
   // Once signed, the quote only lists what the customer actually approved —
@@ -4370,6 +4418,12 @@ ${rejectedItems.length > 0 ? `
 <div class="rejected-box">
   <p>القطع المرفوضة / Rejected Items</p>
   <ul>${rejectedNamesHtml}</ul>
+</div>` : ''}
+
+${unavailableItems.length > 0 ? `
+<div class="rejected-box" style="background:#f8fafc;border-color:#cbd5e1;color:#475569">
+  <p>قطع غير متاحة حاليًا / Currently Unavailable</p>
+  <ul>${unavailableItems.map(it => `<li>${escapeHtml(it.part_snapshot?.name?.ar || it.part_snapshot?.name?.en || '—')}${it.unavailable_reason?.ar ? ` — ${escapeHtml(it.unavailable_reason.ar)}` : ''}${it.unavailable_reason?.en ? ` / ${escapeHtml(it.unavailable_reason.en)}` : ''}</li>`).join('')}</ul>
 </div>` : ''}
 
 <div class="section">
