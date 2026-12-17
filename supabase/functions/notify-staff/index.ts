@@ -149,6 +149,16 @@ serve(async (req) => {
         .maybeSingle();
       if (cust?.email) recipients = [cust.email];
       const name = cust?.full_name || customerName || "عميلنا العزيز / Dear Customer";
+      // Parts quotes expire (part_orders.quote_valid_until, set when priced) —
+      // say until when in the priced email and the approval reminder.
+      let validRow: [string, string][] = [];
+      if ((event === "part_request_priced" || event === "part_request_approval_reminder") && requestNumber) {
+        const { data: po } = await supabase.from("part_orders").select("quote_valid_until").eq("request_number", requestNumber).maybeSingle();
+        if (po?.quote_valid_until) {
+          const d = new Date(po.quote_valid_until).toLocaleDateString("en-GB", { timeZone: "Asia/Qatar", day: "2-digit", month: "2-digit", year: "numeric" });
+          validRow = [[bi("العرض ساري حتى", "Quote valid until"), d]];
+        }
+      }
 
       if (event === "status_changed") {
         subject = bi(`🔧 تحديث على أمر شغلك — ${jobNumber || ""}`, `Update on your job card — ${jobNumber || ""}`);
@@ -205,6 +215,7 @@ serve(async (req) => {
           [bi("العميل", "Customer"), name],
           [bi("رقم الطلب", "Request Number"), requestNumber],
           [bi("السعر", "Price"), amountQAR != null ? `${amountQAR} ر.ق / QAR` : ""],
+          ...validRow,
           [bi("الإجراء المطلوب", "Action Needed"), bi("يرجى فتح تطبيق سندك لمراجعة السعر والدفع", "Please open the SNDK app to review the price and pay")],
         ]);
       } else if (event === "part_request_delivered") {
@@ -233,6 +244,7 @@ serve(async (req) => {
           [bi("العميل", "Customer"), name],
           [bi("رقم الطلب", "Request Number"), requestNumber],
           ...(amountQAR != null ? [[bi("المبلغ", "Amount"), `${amountQAR} ر.ق / QAR`] as [string, string]] : []),
+          ...validRow,
           [bi("الإجراء المطلوب", "Action Needed"), bi("يرجى فتح تطبيق سندك لمراجعة السعر والموافقة عليه", "Please open the SNDK app to review and approve the price")],
         ]);
         customPushBody = `طلب قطع الغيار ${requestNumber || ""} بانتظار موافقتك\nYour spare-parts request ${requestNumber || ""} is awaiting your approval`;
