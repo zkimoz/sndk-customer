@@ -1359,6 +1359,7 @@ export default function App() {
   };
 
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [authLinkNotice, setAuthLinkNotice] = useState(null); // { ok, text } after an email link
   const [emailConfirmedBanner, setEmailConfirmedBanner] = useState(false);
 
   useEffect(() => {
@@ -1718,6 +1719,29 @@ export default function App() {
       .then(({ data }) => { if (data) setTimeSlots(data); });
   };
   useEffect(() => {
+    // Email links (signup confirmation, password reset) point at sndkqa.com
+    // itself — /?token_hash=…&type=signup|recovery — instead of the Supabase
+    // project domain, which made Outlook/Hotmail treat them as phishing.
+    // Verify the token here; success signs the customer in (and, for a
+    // reset, the PASSWORD_RECOVERY event below opens NewPasswordModal).
+    const qp = new URLSearchParams(window.location.search);
+    const linkToken = qp.get('token_hash'), linkType = qp.get('type');
+    if (linkToken && linkType) {
+      qp.delete('token_hash'); qp.delete('type');
+      window.history.replaceState(null, '', window.location.pathname + (qp.toString() ? `?${qp}` : '') + window.location.hash);
+      supabase.auth.verifyOtp({ token_hash: linkToken, type: linkType }).then(({ error }) => {
+        const ar = (localStorage.getItem('sndk_lang') || document.documentElement.lang || 'ar') !== 'en';
+        if (error) {
+          setAuthLinkNotice({ ok: false, text: linkType === 'recovery'
+            ? (ar ? 'رابط إعادة تعيين كلمة المرور منتهي الصلاحية أو سبق استخدامه. يُرجى طلب رابط جديد من "نسيت كلمة المرور".' : 'This password reset link has expired or was already used. Please request a new one from "Forgot password".')
+            : (ar ? 'رابط التفعيل منتهي الصلاحية أو سبق استخدامه. إذا كان حسابك مفعّلًا يمكنك تسجيل الدخول مباشرةً، وإلا يُرجى طلب رسالة تفعيل جديدة.' : 'This confirmation link has expired or was already used. If your account is already active, just sign in; otherwise request a new confirmation email.') });
+        } else if (linkType === 'recovery') {
+          setShowNewPassword(true);
+        } else {
+          setAuthLinkNotice({ ok: true, text: ar ? 'تم تفعيل بريدك الإلكتروني بنجاح. مرحبًا بك في سندك!' : 'Your email is confirmed. Welcome to SNDK!' });
+        }
+      });
+    }
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
       if (session?.user) { fetchProfile(session.user.id); registerPushSubscription(session.user.id); loadPendingReviewCount(session.user.id); }
@@ -2206,6 +2230,17 @@ export default function App() {
       )}
       {showNewPassword && (
         <NewPasswordModal tr={tr} isRtl={isRtl} onClose={() => setShowNewPassword(false)}/>
+      )}
+      {authLinkNotice && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" style={{ background:'rgba(0,0,0,0.75)' }} onClick={() => setAuthLinkNotice(null)}>
+          <div className="w-full max-w-sm rounded-2xl p-6 text-center space-y-4" style={{ background:C.panel, border:`1px solid ${C.border}` }} onClick={e => e.stopPropagation()}>
+            {authLinkNotice.ok ? <CheckCircle2 size={48} color="#22c55e" className="mx-auto"/> : <AlertCircle size={48} color="#f87171" className="mx-auto"/>}
+            <p className="font-bold" style={{ color:C.text }}>{authLinkNotice.text}</p>
+            <button onClick={() => setAuthLinkNotice(null)} className="w-full py-3 rounded-xl font-black text-sm" style={{ background:'#722F37', color:'#ffffff' }}>
+              {isRtl ? 'حسنًا' : 'OK'}
+            </button>
+          </div>
+        </div>
       )}
       {user && profile && !profile.terms_accepted_at && (
         <TermsGateModal isRtl={isRtl} user={user} onAccepted={setProfile}/>
