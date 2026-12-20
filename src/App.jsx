@@ -430,7 +430,7 @@ const normalizeTs = (ts) => {
   if (!ts) return null;
   let s = String(ts).trim().replace(' ', 'T');
   s = s.replace(/(\.\d{3})\d+/, '$1');
-  s = s.replace(/([+-]\d{2})$/, '$1:00');
+  s = s.replace(/(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-]\d{2})$/, '$1:00');
   return Number.isNaN(new Date(s).getTime()) ? null : s;
 };
 
