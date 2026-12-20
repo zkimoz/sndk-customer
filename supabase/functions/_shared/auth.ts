@@ -30,3 +30,33 @@ export async function isServiceRoleCaller(req: Request): Promise<boolean> {
     return false;
   }
 }
+
+// A signed-in SNDK staff member (not a viewer) calling with their own session
+// JWT — sndk-admin no longer ships the service-role key. Postgres decides
+// (public.admin_role() / admin_can_write_any() read profiles for auth.uid()),
+// so a customer JWT or the anon key always fails. Pass `screens` to also
+// require write permission on at least one of those admin screens.
+export async function isStaffCaller(req: Request, screens?: string[]): Promise<boolean> {
+  const auth = req.headers.get("Authorization");
+  if (!auth || !/^Bearer\s+\S+/i.test(auth)) return false;
+  try {
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const probe = createClient(SUPABASE_URL, anonKey, {
+      global: { headers: { Authorization: auth } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    if (screens?.length) {
+      const { data, error } = await probe.rpc("admin_can_write_any", { p_screens: screens });
+      return !error && data === true;
+    }
+    const { data, error } = await probe.rpc("admin_role");
+    return !error && typeof data === "string" && data !== "viewer";
+  } catch {
+    return false;
+  }
+}
+
+// Service role (DB triggers, cron, other functions) OR a staff session.
+export async function isServiceOrStaff(req: Request, screens?: string[]): Promise<boolean> {
+  return (await isServiceRoleCaller(req)) || (await isStaffCaller(req, screens));
+}

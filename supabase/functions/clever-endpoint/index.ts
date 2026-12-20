@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { sendPushToUser } from "../_shared/push.ts";
-import { isServiceRoleCaller } from "../_shared/auth.ts";
+import { isServiceOrStaff, isServiceRoleCaller } from "../_shared/auth.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
 const FROM_EMAIL = Deno.env.get("NOTIFY_FROM_EMAIL") || "SNDK <onboarding@resend.dev>";
@@ -130,7 +130,7 @@ serve(async (req) => {
             headers: { "Content-Type": "application/json", ...CORS_HEADERS },
           });
         }
-      } else if (!(await isServiceRoleCaller(req))) {
+      } else if (!(await isServiceOrStaff(req))) {
         // Only sndk-admin ever legitimately targets a customerId (every
         // real customer-app call site below only fires STAFF_EVENTS, with
         // no customerId in the body at all) — without this, any logged-in

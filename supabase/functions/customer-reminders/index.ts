@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { isServiceRoleCaller } from "../_shared/auth.ts";
+import { isServiceOrStaff, isServiceRoleCaller } from "../_shared/auth.ts";
 
 // Approval / payment reminders to customers (push + email, via clever-endpoint).
 //  - mode "manual": staff picked items in the admin (service-role caller only).
@@ -40,7 +40,7 @@ serve(async (req) => {
   try {
     const { mode, items, sent_by } = await req.json().catch(() => ({}));
     const manual = mode === "manual";
-    if (manual && !(await isServiceRoleCaller(req))) return json({ error: "forbidden" }, 403);
+    if (manual && !(await isServiceOrStaff(req, ["reminders"]))) return json({ error: "forbidden" }, 403);
     if (!manual && mode !== "auto") return json({ error: "mode must be manual or auto" }, 400);
 
     const { data: pending, error } = await supabase.rpc("pending_customer_actions");

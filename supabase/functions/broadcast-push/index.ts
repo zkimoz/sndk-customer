@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 import { ensureVapid, getFcmAccessToken, sendFcm } from "../_shared/push.ts";
-import { isServiceRoleCaller } from "../_shared/auth.ts";
+import { isServiceOrStaff, isServiceRoleCaller } from "../_shared/auth.ts";
 
 // Staff → every customer push (admin: الإعلانات › الإشعارات). Bilingual:
 // Arabic first, English under it. Only customers who left push notifications
@@ -96,7 +96,7 @@ serve(async (req) => {
       return json({ processed: out });
     }
 
-    if (!(await isServiceRoleCaller(req))) return json({ error: "forbidden" }, 403);
+    if (!(await isServiceOrStaff(req, ["reminders", "announcements"]))) return json({ error: "forbidden" }, 403);
     if (payload.dry_run) {
       const { ids, tokenList, subList } = await audience();
       return json({ recipients: ids.length, devices: tokenList.length + subList.length });
