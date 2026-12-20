@@ -4090,7 +4090,10 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                   {payments.map(p => (
                     <div key={p.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px]" style={{ background:'#f9fafb' }}>
                       <span>{Number(p.amount||0).toFixed(3)} {qar} · {methodLabel(p.method)}{p.created_at ? ` · ${fmtD(p.created_at)}` : ''}</span>
-                      {p.receipt_url && <a href={p.receipt_url} target="_blank" rel="noreferrer" className="font-extrabold underline flex-shrink-0" style={{ color:'#722F37' }}>{isRtl?'عرض الإيصال':'View receipt'}</a>}
+                      {p.receipt_url && (
+                        <button type="button" onClick={async () => { const win = window.open('', '_blank'); const url = await resolveSignedUrl(p.receipt_url, 'transfer-receipts'); if (win) win.location.href = url; }}
+                          className="font-extrabold underline flex-shrink-0" style={{ color:'#722F37', background:'none', border:0, boxShadow:'none' }}>{isRtl?'عرض الإيصال':'View receipt'}</button>
+                      )}
                     </div>
                   ))}
                 </div>
