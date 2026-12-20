@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminClient, hmacBase64, loadSkipCashBase } from "../_shared/skipcash.ts";
+import { nothingDueResponse } from "../_shared/nothingDue.ts";
 
 // SkipCash checkout for job-card parts/labor/towing payments — a hosted
 // redirect flow (not an SDK popup like paypal-payment). "create" makes the
@@ -168,11 +169,11 @@ serve(async (req) => {
     }
     if (!returnUrl) return jsonResponse({ error: "Missing returnUrl" }, 400);
 
-    const { order, jobNumber, profile, error: ownErr } = await loadOwnedOrder(userClient, orderId);
+    const { order, profileId, jobNumber, profile, error: ownErr } = await loadOwnedOrder(userClient, orderId);
     if (ownErr) return ownErr;
 
     const amountQAR = computeAmountDueQAR(order, types);
-    if (amountQAR <= 0.01) return jsonResponse({ error: "Nothing outstanding to pay" }, 400);
+    if (amountQAR <= 0.01) return await nothingDueResponse(order, profileId, CORS_HEADERS);
 
     const fullName = (profile?.full_name || "Customer").trim().replace(/,/g, " ");
     const spaceIdx = fullName.indexOf(" ");

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { nothingDueResponse } from "../_shared/nothingDue.ts";
 
 // Real PayPal checkout for job-card parts/labor payments. Mirrors the
 // service-role/env-secret pattern already used by notify-staff/index.ts —
@@ -231,7 +232,7 @@ serve(async (req) => {
 
     if (action === "create") {
       const amountQAR = computeAmountDueQAR(order, types);
-      if (amountQAR <= 0.01) return jsonResponse({ error: "Nothing outstanding to pay" }, 400);
+      if (amountQAR <= 0.01) return await nothingDueResponse(order, profileId, CORS_HEADERS);
       const amountUSD = Math.round((amountQAR / QAR_PER_USD) * 100) / 100;
 
       const token = await getPaypalAccessToken(base, clientId);

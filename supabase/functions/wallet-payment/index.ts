@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { nothingDueResponse } from "../_shared/nothingDue.ts";
 
 // Lets a customer pay part or all of what's still owed on a job card
 // straight out of their SNDK wallet, self-service — no staff action needed,
@@ -158,7 +159,7 @@ serve(async (req) => {
 
     const breakdown = computeDueBreakdown(order);
     const due = amountDueForTypes(breakdown, types);
-    if (due <= 0.001) return jsonResponse({ error: "Nothing outstanding to pay" }, 400);
+    if (due <= 0.001) return await nothingDueResponse(order, profileId, CORS_HEADERS);
 
     if (requestedAmount > due + 0.001) {
       return jsonResponse({ error: "Amount exceeds what is still owed" }, 400);

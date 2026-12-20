@@ -8247,13 +8247,23 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                         // customer approves the quotation — no more waiting on job status or
                         // on the other one being paid first (previously Labor needed the job
                         // 'ready'/'delivered'/'completed' AND Parts already settled).
-                        const canPayBase = relOrd.customer_approved && relOrd.status !== 'draft' && !towingPending;
+                        // A follow-up quotation's new services must be approved (or
+                        // rejected) before anything can be paid — the payment
+                        // functions only charge approved services.
+                        const awaitingApproval = hasUndecidedService(relOrd);
+                        const canPayBase = relOrd.customer_approved && relOrd.status !== 'draft' && !towingPending && !awaitingApproval;
                         const outstandingTypes = [
                           ...(partsSettled ? [] : ['parts']),
                           ...(laborCoveredByPayments ? [] : ['labor']),
                         ];
                         return (
                         <div className="-mx-3.5" style={{ borderTop:`1px solid ${cc.div}` }}>
+                          {awaitingApproval && relOrd.customer_approved && (
+                            <div className="mx-4 my-3 px-3 py-2.5 rounded-xl text-[13px] font-bold flex items-start gap-2" style={{ background:'rgba(239,68,68,0.08)', color:'#b91c1c', border:'1px solid rgba(239,68,68,0.25)' }}>
+                              <AlertCircle size={15} className="flex-shrink-0 mt-0.5"/>
+                              <span>{isRtl ? 'يوجد في عرض السعر خدمات جديدة بانتظار موافقتك. يرجى الموافقة عليها أو رفضها أولًا، ثم إتمام الدفع.' : 'Your quotation has new services awaiting your approval. Please approve or reject them first, then complete the payment.'}</span>
+                            </div>
+                          )}
                           {partsTotal > 0 && (
                             <PaymentRow
                               label={(isRtl ? 'قطع الغيار' : 'Parts') + (partsIsPartial ? (isRtl ? ' (المتبقي)' : ' (Remaining)') : '')}
