@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { supabase } from './supabaseClient';
-import { useJsApiLoader, GoogleMap, Marker, Polyline } from '@react-google-maps/api';
+import { useJsApiLoader, GoogleMap, Marker, Polyline, OverlayView } from '@react-google-maps/api';
 import {
   Settings, Search, ShieldCheck, PackageSearch, Sparkles, Car, Cog, Droplets,
   CheckCircle2, Loader2, Globe, Bell, Home, Plus, Phone,
@@ -608,57 +608,309 @@ const JobStatusTimeline = ({ jobCard, isRtl, tr, textColor, mutedColor, fg, rece
   );
 };
 
-// Live route for a driver/flatbed pickup or return leg — a driver's phone
-// (in sndk-admin's DriverPortal) pushes location pings into driver_locations
-// while tracking is active; this just reads them back and draws the route.
-// Renders nothing at all if the Maps key isn't configured yet or there's no
-// route to show, rather than showing a broken/empty map box.
-const LiveTrackingMap = ({ jobCardId, leg, isRtl, active }) => {
+
+// ── Order details redesign (light, layered "3D" section cards) ──────────
+// Light palette the expanded order body renders with — the existing blocks
+// read their colors from `cc`, so shadowing it with this keeps them legible
+// on the new white section cards without touching each block's logic.
+const ORDER_LIGHT_CC = { bg:'#ffffff', ic:'rgba(114,47,55,0.08)', fg:'#722F37', txt:'#1f2937', sub:'#6b7280', div:'#ece7df' };
+const ORDER_CARD_STYLE = {
+  background:'linear-gradient(180deg,#ffffff,#fbf9f6)', border:'1px solid rgba(255,255,255,0.9)', borderRadius:18,
+  boxShadow:'0 1px 0 rgba(255,255,255,0.9) inset, 0 2px 4px rgba(60,30,20,0.06), 0 10px 22px -8px rgba(60,30,20,0.22), 0 22px 40px -24px rgba(60,30,20,0.35)',
+};
+const ORDER_BTN_3D = (from, to, edge) => ({
+  background:`linear-gradient(180deg,${from},${to})`, color:'#fff',
+  boxShadow:`0 4px 0 ${edge}, 0 10px 18px -6px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.35)`,
+});
+const OrderSection = ({ id, num, title, right, children, style }) => (
+  <div id={id} className="p-3.5 scroll-mt-24" style={{ ...ORDER_CARD_STYLE, ...style }}>
+    <div className="flex items-center justify-between gap-2 mb-2.5">
+      <p className="text-[15px] font-black" style={{ color:'#722F37', textShadow:'0 1px 0 #fff' }}>{num ? `${num} · ` : ''}{title}</p>
+      {right && <span className="text-[11px] font-semibold" style={{ color:'#9ca3af' }}>{right}</span>}
+    </div>
+    {children}
+  </div>
+);
+
+// Horizontal strip of the exact job statuses staff pick, in their order.
+// temp_returned is optional — only shown when it actually happened.
+const JobStatusStrip = ({ jobCard, isRtl, tr }) => {
+  const isPartsOnly = !!jobCard.is_parts_only;
+  const history = Array.isArray(jobCard.status_history) ? jobCard.status_history : [];
+  const order = (isPartsOnly ? PARTS_ONLY_JOB_STATUS_ORDER : JOB_STATUS_ORDER)
+    .filter(k => k !== 'temp_returned' || k === jobCard.job_status || history.some(h => h.status === k));
+  const currentIdx = order.indexOf(jobCard.job_status);
+  const curRef = useRef(null);
+  useEffect(() => {
+    const el = curRef.current; const box = el?.parentElement?.parentElement;
+    if (!el || !box) return;
+    const target = el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2;
+    box.scrollTo({ left: target, behavior: 'auto' });
+  }, [jobCard.job_status]);
+  const fmt = iso => iso ? new Date(iso).toLocaleString(isRtl ? 'ar-QA' : 'en-QA', { day:'numeric', month:'numeric', hour:'numeric', minute:'2-digit' }) : '';
+  return (
+    <div>
+      <div className="overflow-x-auto -mx-3.5 px-3.5 pb-1" style={{ scrollbarWidth:'none', WebkitMaskImage:'linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)' }}>
+        <div className="flex items-start" style={{ width:'max-content', padding:'6px 4px 2px' }}>
+          {order.map((key, idx) => {
+            const done = currentIdx >= 0 && idx < currentIdx;
+            const cur = idx === currentIdx;
+            const t = getStatusTimes(history, key);
+            const label = tr[isPartsOnly ? `jc_parts_${key}` : `jc_${key}`] || key;
+            return (
+              <React.Fragment key={key}>
+                <div ref={cur ? curRef : null} className="text-center flex-shrink-0" style={{ width:80 }}>
+                  <span className="flex items-center justify-center mx-auto rounded-full font-black"
+                    style={{
+                      width: cur ? 34 : 28, height: cur ? 34 : 28, marginTop: cur ? -3 : 0, marginBottom:5, fontSize:12,
+                      background: done ? 'linear-gradient(180deg,#34d399,#15803d)' : cur ? 'linear-gradient(180deg,#f0d270,#c9a02c)' : 'linear-gradient(180deg,#f3f4f6,#d1d5db)',
+                      color: done ? '#fff' : cur ? '#3b2a00' : '#6b7280',
+                      boxShadow: cur ? '0 0 0 6px rgba(212,175,55,0.2), 0 3px 0 #9c7a18, 0 10px 16px rgba(201,160,44,0.55)' : '0 3px 0 rgba(0,0,0,0.15), 0 5px 8px rgba(0,0,0,0.15), inset 0 1px 0 #fff',
+                    }}>
+                    {done ? <Check size={13}/> : idx + 1}
+                  </span>
+                  <p className="leading-snug px-0.5" style={{ fontSize:10.5, color: cur ? '#92400e' : done ? '#166534' : '#6b7280', fontWeight: cur ? 900 : done ? 700 : 500 }}>{label}</p>
+                  {(done || cur) && t?.start && <p className="mt-0.5" style={{ fontSize:9.5, color:'#9ca3af' }}>{fmt(t.start)}</p>}
+                </div>
+                {idx < order.length - 1 && (
+                  <span className="flex-shrink-0 rounded-full" style={{ width:20, height:5, margin:'12px -10px 0', position:'relative', zIndex:0,
+                    background: done ? 'linear-gradient(90deg,#34d399,#15803d)' : '#e5e7eb', boxShadow:'inset 0 1px 2px rgba(0,0,0,0.2)' }}/>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+      {currentIdx >= 0 && (
+        <p className="text-center mt-1" style={{ fontSize:11, color:'#9ca3af' }}>
+          {isRtl ? `المرحلة ${currentIdx + 1} من ${order.length} · اسحب لرؤية باقي المراحل` : `Stage ${currentIdx + 1} of ${order.length} · swipe to see all stages`}
+        </p>
+      )}
+    </div>
+  );
+};
+
+// One tappable gallery for every photo/video on the job card — each tile
+// shows the clip's own first frame (#t=0.1 + preload=metadata), its length,
+// and a short label; tapping opens it full-size.
+const MediaTile = ({ item, onOpen }) => {
+  const [dur, setDur] = useState(null);
+  const isImg = isImageUrl(item.url);
+  const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  return (
+    <button type="button" onClick={() => onOpen(item)} className="relative rounded-xl overflow-hidden active:scale-95 transition-transform"
+      style={{ aspectRatio:'1/1', background:'#111827', boxShadow:'0 4px 0 #111827, 0 12px 18px -6px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.2)' }}>
+      {isImg
+        ? <img src={item.url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"/>
+        : <video src={`${item.url}#t=0.1`} preload="metadata" muted playsInline className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+            onLoadedMetadata={e => { const d = e.currentTarget.duration; if (isFinite(d)) setDur(d); }}/>}
+      <span className="absolute inset-0" style={{ background:'linear-gradient(180deg,rgba(0,0,0,0) 45%,rgba(0,0,0,0.75))' }}/>
+      <span className="absolute top-1.5 font-black text-white rounded-md px-1.5" style={{ insetInlineStart:6, fontSize:9.5, background:'rgba(0,0,0,0.6)' }}>
+        {isImg ? '📷' : (dur ? fmtDur(dur) : '🎥')}
+      </span>
+      {!isImg && (
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full flex items-center justify-center"
+          style={{ background:'rgba(255,255,255,0.88)', boxShadow:'0 3px 8px rgba(0,0,0,0.4)' }}>
+          <PlayCircle size={18} style={{ color:'#111' }}/>
+        </span>
+      )}
+      <span className="absolute bottom-1.5 font-extrabold text-white text-start" style={{ insetInline:6, fontSize:10.5, textShadow:'0 1px 2px #000' }}>{item.label}</span>
+    </button>
+  );
+};
+const MediaGallery = ({ groups, isRtl }) => {
+  const [open, setOpen] = useState(null);
+  return (
+    <>
+      {groups.filter(g => g.items.length).map(g => (
+        <div key={g.key} className="mb-2.5 last:mb-0">
+          <p className="text-[11.5px] font-extrabold mb-1.5" style={{ color:'#6b7280' }}>{g.title}</p>
+          <div className="grid grid-cols-3 gap-2">
+            {g.items.map((it, i) => <MediaTile key={i} item={it} onOpen={setOpen}/>)}
+          </div>
+        </div>
+      ))}
+      {open && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-3" style={{ background:'rgba(0,0,0,0.85)' }} onClick={() => setOpen(null)}>
+          <div className="w-full max-w-lg" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-white font-bold text-sm">{open.full || open.label}</p>
+              <div className="flex items-center gap-2">
+                <button onClick={() => downloadMedia(open.url, `${open.full || open.label}.${/\.([a-zA-Z0-9]{2,5})(\?|$)/.exec(open.url || '')?.[1] || (isImageUrl(open.url) ? 'jpg' : 'mp4')}`)}
+                  className="w-9 h-9 rounded-full flex items-center justify-center" style={{ background:'rgba(255,255,255,0.15)', color:'#fff' }} title={isRtl ? 'تحميل' : 'Download'}>
+                  <Download size={16}/>
+                </button>
+                <button onClick={() => setOpen(null)} className="w-9 h-9 rounded-full flex items-center justify-center" style={{ background:'rgba(255,255,255,0.15)', color:'#fff' }}>
+                  <X size={18}/>
+                </button>
+              </div>
+            </div>
+            {isImageUrl(open.url)
+              ? <img src={open.url} alt="" className="w-full rounded-xl" style={{ maxHeight:'75vh', objectFit:'contain' }}/>
+              : <video src={open.url} controls autoPlay playsInline className="w-full rounded-xl" style={{ maxHeight:'75vh', background:'#000' }}/>}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+const OrderCollapsible = ({ label, hideLabel, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(v => !v)} className="text-xs font-bold underline mt-2" style={{ color:'#722F37' }}>
+        {open ? hideLabel : label}
+      </button>
+      {open && <div className="mt-2">{children}</div>}
+    </div>
+  );
+};
+
+// Driver tracking — the moving marker is the car's own brand logo, the
+// customer's saved home location is pinned, plus last-ping age, the
+// driver's first name and a call button (SNDK's number).
+const TrackingMapLive = ({ jobCardId, leg, isRtl, active, logoUrl, home }) => {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   const { isLoaded } = useJsApiLoader({ id: 'sndk-google-maps', googleMapsApiKey: apiKey || '' });
   const [pings, setPings] = useState([]);
-
+  const [, setTick] = useState(0);
+  const mapRef = useRef(null);
+  const fittedRef = useRef(false);
   const load = () => {
     supabase.from('driver_locations').select('lat,lng,recorded_at')
       .eq('job_card_id', jobCardId).eq('leg', leg)
       .order('recorded_at', { ascending: true })
       .then(({ data }) => setPings(data || []));
   };
-  useEffect(() => { load(); }, [jobCardId, leg]);
+  useEffect(() => { load(); fittedRef.current = false; }, [jobCardId, leg]);
   useLiveTables(['driver_locations'], load);
-
+  useEffect(() => { const id = setInterval(() => setTick(x => x + 1), 10000); return () => clearInterval(id); }, []);
+  const path = pings.map(p => ({ lat: p.lat, lng: p.lng }));
+  const current = path[path.length - 1];
+  useEffect(() => {
+    if (!isLoaded || !mapRef.current || !current || fittedRef.current || !window.google) return;
+    if (home) {
+      const b = new window.google.maps.LatLngBounds(); b.extend(current); b.extend(home);
+      mapRef.current.fitBounds(b, 50);
+    }
+    fittedRef.current = true;
+  }, [isLoaded, current?.lat, current?.lng, !!home]);
   if (!apiKey || !isLoaded) return null;
-  // Tracking is on but the driver's phone hasn't sent a GPS ping yet (no
-  // location permission granted, portal not open, etc.) — say so instead of
-  // silently showing nothing, which reads as "the feature is broken".
   if (pings.length === 0) {
-    if (!active) return null;
     return (
-      <div className="rounded-xl flex items-center justify-center gap-2 text-sm font-bold" style={{ height: 80, background: 'rgba(0,0,0,0.05)', color: '#64748b' }}>
+      <div className="rounded-xl flex items-center justify-center gap-2 text-sm font-bold" style={{ height: 90, background: 'rgba(0,0,0,0.05)', color: '#64748b' }}>
         <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: '#16a34a' }}/>
-        {isRtl ? 'بانتظار موقع السائق...' : 'Waiting for driver location...'}
+        {active ? (isRtl ? 'بانتظار موقع السائق...' : 'Waiting for driver location...') : (isRtl ? 'لا يوجد مسار مسجل لهذه الرحلة' : 'No route recorded for this trip')}
       </div>
     );
   }
-
-  const path = pings.map(p => ({ lat: p.lat, lng: p.lng }));
-  const current = path[path.length - 1];
-
+  const lastAt = pings[pings.length - 1]?.recorded_at;
+  const secs = lastAt ? Math.max(0, Math.round((Date.now() - new Date(lastAt).getTime()) / 1000)) : null;
+  const ago = secs == null ? '' : secs < 60 ? (isRtl ? `منذ ${secs} ثانية` : `${secs}s ago`) : relTimeAr(new Date(lastAt), isRtl);
+  const pin = (content, bg) => (
+    <div style={{ transform:'translate(-50%,-50%)', width:40, height:40, borderRadius:'50%', background:bg, display:'flex', alignItems:'center', justifyContent:'center',
+      boxShadow:'0 0 0 4px rgba(212,175,55,0.35), 0 6px 12px rgba(0,0,0,0.35)', border:'3px solid #D4AF37' }}>{content}</div>
+  );
   return (
-    <div className="rounded-xl overflow-hidden relative" style={{ height: 220 }}>
-      <GoogleMap mapContainerStyle={{ width:'100%', height:'100%' }} center={current} zoom={14}
+    <div className="rounded-xl overflow-hidden relative" style={{ height: 240, boxShadow:'0 10px 20px -8px rgba(0,0,0,0.3), inset 0 0 0 1px rgba(0,0,0,0.06)' }}>
+      <GoogleMap mapContainerStyle={{ width:'100%', height:'100%' }} center={current} zoom={14} onLoad={m => { mapRef.current = m; }}
         options={{ disableDefaultUI: true, zoomControl: true, gestureHandling: 'cooperative' }}>
-        <Polyline path={path} options={{ strokeColor:'#D4AF37', strokeWeight:4 }}/>
-        <Marker position={current}/>
+        <Polyline path={path} options={{ strokeColor:'#D4AF37', strokeWeight:5 }}/>
+        {home && (
+          <OverlayView position={home} mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}>
+            <div style={{ transform:'translate(-50%,-100%)', textAlign:'center' }}>
+              <div style={{ width:34, height:34, borderRadius:'50% 50% 50% 0', transform:'rotate(-45deg)', background:'#722F37', border:'3px solid #fff', boxShadow:'0 6px 10px rgba(0,0,0,0.3)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                <span style={{ transform:'rotate(45deg)', fontSize:15 }}>🏠</span>
+              </div>
+            </div>
+          </OverlayView>
+        )}
+        <OverlayView position={current} mapPaneName={OverlayView.OVERLAY_MOUSE_TARGET}>
+          {pin(logoUrl
+            ? <img src={logoUrl} alt="" style={{ width:24, height:24, objectFit:'contain' }} onError={e => { e.currentTarget.replaceWith(Object.assign(document.createElement('span'), { textContent:'🚗' })); }}/>
+            : <span style={{ fontSize:18 }}>🚗</span>, '#fff')}
+        </OverlayView>
       </GoogleMap>
       <span className="absolute top-2 flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black text-white"
-        style={{ [isRtl?'right':'left']:8, background: active ? '#16a34a' : 'rgba(0,0,0,0.6)' }}>
+        style={{ [isRtl?'right':'left']:8, background: active ? 'linear-gradient(180deg,#22c55e,#15803d)' : 'rgba(0,0,0,0.6)', boxShadow: active ? '0 3px 0 #14532d, 0 6px 10px rgba(0,0,0,0.25)' : 'none' }}>
         <span className={`w-1.5 h-1.5 rounded-full bg-white ${active ? 'animate-pulse' : ''}`}/>
         {active ? (isRtl?'مباشر':'Live') : (isRtl?'آخر مسار':'Last route')}
       </span>
+      {ago && (
+        <span className="absolute bottom-2 px-2 py-1 rounded-lg text-[11px] font-bold" style={{ [isRtl?'right':'left']:8, background:'rgba(255,255,255,0.92)', color:'#374151', boxShadow:'0 2px 6px rgba(0,0,0,0.15)' }}>
+          {isRtl ? `آخر تحديث للموقع: ${ago}` : `Last location update: ${ago}`}
+        </span>
+      )}
     </div>
   );
 };
+const TrackingCard = ({ jc, car, carBrands, profile, isRtl, num, pickupMethod, returnMethod }) => {
+  const legs = [jc.pickup_driver_id && 'pickup', jc.return_driver_id && 'return'].filter(Boolean);
+  const anyActive = !!(jc.pickup_tracking_active || jc.return_tracking_active);
+  const defaultLeg = jc.return_tracking_active ? 'return' : jc.pickup_tracking_active ? 'pickup' : legs[legs.length - 1];
+  const [leg, setLeg] = useState(defaultLeg);
+  const [expanded, setExpanded] = useState(anyActive);
+  const [drivers, setDrivers] = useState(null);
+  const [sndkPhone, setSndkPhone] = useState(null);
+  useEffect(() => { if (anyActive) { setExpanded(true); setLeg(defaultLeg); } }, [anyActive, defaultLeg]);
+  useEffect(() => {
+    if (!expanded) return;
+    supabase.rpc('job_card_driver_info', { p_job_card_id: jc.id }).then(({ data }) => setDrivers(data || null));
+    supabase.from('contact_info').select('phone_number').eq('id', 1).maybeSingle().then(({ data }) => setSndkPhone(data?.phone_number || null));
+  }, [expanded, jc.id]);
+  if (!legs.length) return null;
+  if (!expanded) {
+    return (
+      <button type="button" onClick={() => setExpanded(true)} className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-bold"
+        style={{ background:'rgba(114,47,55,0.07)', color:'#722F37' }}>
+        <MapPin size={14}/>{isRtl ? 'عرض مسار رحلة السائق' : 'View driver trip route'}
+      </button>
+    );
+  }
+  const legActive = leg === 'pickup' ? !!jc.pickup_tracking_active : !!jc.return_tracking_active;
+  const driverName = drivers?.[leg];
+  const methodLabel = leg === 'pickup'
+    ? (pickupMethod === 'flatbed' ? (isRtl ? 'ساطحة' : 'Flatbed') : (isRtl ? 'أحد أفراد فريقنا' : 'Our team'))
+    : (returnMethod === 'flatbed' ? (isRtl ? 'ساطحة' : 'Flatbed') : (isRtl ? 'أحد أفراد فريقنا' : 'Our team'));
+  const home = (profile?.home_lat != null && profile?.home_lng != null) ? { lat: Number(profile.home_lat), lng: Number(profile.home_lng) } : null;
+  return (
+    <OrderSection num={num} title={isRtl ? '📍 تتبع السائق' : '📍 Driver Tracking'} right={leg === 'pickup' ? (isRtl ? 'رحلة الذهاب' : 'Outbound') : (isRtl ? 'رحلة العودة' : 'Return')}>
+      {legs.length > 1 && (
+        <div className="flex gap-1.5 mb-2.5">
+          {legs.map(l => (
+            <button key={l} type="button" onClick={() => setLeg(l)} className="flex-1 py-2 rounded-xl text-xs font-extrabold transition-all"
+              style={l === leg ? ORDER_BTN_3D('#8f3b46', '#5e232b', '#3d151b') : { background:'#f3f4f6', color:'#6b7280' }}>
+              {l === 'pickup' ? (isRtl ? 'الذهاب · استلام السيارة' : 'Outbound · pickup') : (isRtl ? 'العودة · التسليم' : 'Return · delivery')}
+            </button>
+          ))}
+        </div>
+      )}
+      <TrackingMapLive key={leg} jobCardId={jc.id} leg={leg} isRtl={isRtl} active={legActive} logoUrl={car ? carLogoUrlFor(car, carBrands) : null} home={home}/>
+      {!home && (
+        <p className="text-[11.5px] mt-2" style={{ color:'#92400e' }}>
+          {isRtl ? '🏠 أضف موقع منزلك من صفحة حسابي ليظهر على الخريطة.' : '🏠 Add your home location from My Account to see it on the map.'}
+        </p>
+      )}
+      <div className="flex items-center gap-2.5 mt-2.5">
+        <div className="w-10 h-10 rounded-full flex items-center justify-center font-black text-white flex-shrink-0"
+          style={{ background:'linear-gradient(180deg,#93404b,#5e232b)', boxShadow:'0 3px 0 #3d151b, 0 6px 10px rgba(0,0,0,0.25)' }}>
+          {(driverName || 'S').trim().charAt(0)}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-extrabold" style={{ color:'#1f2937' }}>{driverName ? (isRtl ? `${driverName} · سائق سندك` : `${driverName} · SNDK driver`) : (isRtl ? 'سائق سندك' : 'SNDK driver')}</p>
+          <p className="text-[11.5px]" style={{ color:'#6b7280' }}>{methodLabel}</p>
+        </div>
+        {sndkPhone && (
+          <a href={`tel:${sndkPhone}`} className="px-3.5 py-2 rounded-xl text-sm font-black flex items-center gap-1.5 flex-shrink-0" style={ORDER_BTN_3D('#34d399', '#15803d', '#166534')}>
+            <Phone size={14}/>{isRtl ? 'اتصال' : 'Call'}
+          </a>
+        )}
+      </div>
+    </OrderSection>
+  );
+};
+
 
 // ── Services Data ──────────────────────────────────────────────────────
 const SERVICES = [
@@ -6970,162 +7222,255 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                         </div>
                       </div>
 
-                      {isExpanded && (
-                      <>
+                      {isExpanded && (() => {
+                        // Redesigned body: light 3D section cards in a fixed order
+                        // (next action → status → transport → quotation → billing →
+                        // media → documents → details). `cc` is shadowed so every
+                        // reused block below renders legibly on the white cards.
+                        const cc = ORDER_LIGHT_CC;
+                        const sid = (k) => `ord-${jcRaw.id}-${k}`;
+                        const goTo = (k) => document.getElementById(sid(k))?.scrollIntoView({ behavior:'smooth', block:'start' });
+                        let secNo = 0; const nx = () => ++secNo;
+                        const renderConfirm = () => {
+                            const allKeys = serviceKeysOf(relOrd);
+                            const hasNewWork = allKeys.length === 0
+                              ? !relOrd.customer_approved && !relOrd.customer_rejected
+                              : undecidedServiceKeys(relOrd.id).length > 0;
+                            if (!hasNewWork) return null;
+                            const canConfirm = allServicesDecided(relOrd.id) && !needsRenewalAuth;
+                            return (
+                              <div>
+                                <button onClick={() => canConfirm && setSigModal({ open:true, orderId:relOrd.id })} disabled={!canConfirm}
+                                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-base font-black transition-all active:scale-95 disabled:active:scale-100 disabled:cursor-not-allowed"
+                                  style={canConfirm ? { background:'#16a34a', color:'#fff' } : { background:'rgba(148,163,184,0.25)', color:cc.sub }}>
+                                  <Check size={15}/>{isRtl ? 'تأكيد القرار والتوقيع' : 'Confirm Decision & Sign'}
+                                </button>
+                                {!canConfirm && (
+                                  <p className="text-[11px] text-center mt-1.5" style={{ color:cc.sub }}>
+                                    {needsRenewalAuth
+                                      ? (isRtl ? 'أكملي ووقّعي تفويض تجديد الاستمارة أعلاه أولًا' : 'Complete and sign the registration renewal authorization above first')
+                                      : (isRtl ? 'حدد "موافق" أو "رفض" لكل خدمة قبل التأكيد' : 'Approve or reject every service before confirming')}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          };
+                        const sent = !!relOrd?.sent_to_customer && !jc.is_parts_only;
+                        const svcKeyOf = it => it.service_name?.group_id || it.service_name?.ar || it.service_name?.en;
+                        const allSvcKeys = sent ? serviceKeysOf(relOrd) : [];
+                        const isAdditionalOrd = sent && allSvcKeys.some(k => relOrd.service_decisions?.[k]) && allSvcKeys.some(k => !relOrd.service_decisions?.[k]);
+                        const lineNet = it => Number(it.sell_price||0) * Number(it.quantity||1) * (1 - Math.min(Number(it.discount_pct||0),100)/100);
+                        const pendingQuoteAmt = sent ? (relOrd.order_items || [])
+                          .filter(it => it.visible_to_customer !== false && svcKeyOf(it) && !relOrd.service_decisions?.[svcKeyOf(it)] && getServiceDecision(relOrd.id, svcKeyOf(it)) !== 'approved')
+                          .reduce((s2, it) => s2 + lineNet(it), 0) : 0;
+                        const pendingExcessAll = relOrd ? (relOrd.wallet_transactions || []).filter(w => w.type === 'overpayment_credit' && w.status === 'pending').reduce((s2,w) => s2 + Number(w.amount || 0), 0) : 0;
+                        const paidAll = relOrd ? (relOrd.payments || []).reduce((s2,p) => s2 + Number(p.amount||0), 0) + pendingExcessAll : 0;
+                        const remainingAll = sent && relOrd.order_items?.length ? selectedQuotationTotal(relOrd) - paidAll : 0;
+                        const towingPaidAll = relOrd ? (relOrd.payments || []).filter(p => p.purpose === 'towing').reduce((s2,p) => s2 + Number(p.amount||0), 0) : 0;
+                        const towingFeeDue = relOrd && relOrd.towing_required && relOrd.pickup_method === 'flatbed' && Number(relOrd.flatbed_price||0) > 0
+                          && towingPaidAll < Number(relOrd.flatbed_price||0) - 0.001 && !relOrd.towing_completed;
+                        const hasTransport = !!relOrd && (relOrd.towing_required || relOrd.return_towing_required);
+                        // Media gallery items
+                        let receptionMedia = [];
+                        try { receptionMedia = JSON.parse(jc.reception_videos || '[]'); } catch {}
+                        if (!receptionMedia.length && jc.reception_video_url) receptionMedia = [jc.reception_video_url];
+                        let workshopMedia = [];
+                        try { workshopMedia = JSON.parse(jc.workshop_notes_videos || '[]'); } catch {}
+                        let inspectionPhotosAll = [];
+                        try { inspectionPhotosAll = JSON.parse(jc.inspection_image_urls || '[]'); } catch {}
+                        const numbered = (arr, vidAr, imgAr, vidEn, imgEn) => {
+                          let v = 0, im = 0;
+                          return arr.filter(Boolean).map(url => {
+                            const img = isImageUrl(url); const n = img ? ++im : ++v;
+                            return { url, label: isRtl ? `${img ? 'صورة' : 'فيديو'} ${n}` : `${img ? 'Photo' : 'Video'} ${n}`,
+                              full: isRtl ? `${img ? imgAr : vidAr} ${n}` : `${img ? imgEn : vidEn} ${n}` };
+                          });
+                        };
+                        const mediaGroups = [
+                          { key:'reception', title: isRtl ? 'عند الاستلام' : 'At pickup', items: numbered(receptionMedia, 'فيديو الاستلام', 'صورة الاستلام', 'Pickup video', 'Pickup photo') },
+                          { key:'workshop', title: isRtl ? 'من الورشة' : 'From the workshop', items: numbered(workshopMedia, 'فيديو الورشة', 'صورة الورشة', 'Workshop video', 'Workshop photo') },
+                          { key:'inspection', title: isRtl ? 'الفحص الفني' : 'Technical inspection', items: numbered(inspectionPhotosAll, 'فيديو الفحص', 'صورة الفحص', 'Inspection video', 'Inspection photo') },
+                        ];
+                        const mediaCount = mediaGroups.reduce((s2,g) => s2 + g.items.length, 0);
+                        let computerScansAll = [];
+                        try { computerScansAll = JSON.parse(jc.computer_scan_urls || '[]'); } catch {}
+                        const hasDocs = sent || jc.invoice_ready || computerScansAll.length > 0 || !!a.renewal_request?.authorization || !!jc.inspection_result;
+                        // The single most important thing the customer should do now.
+                        let nextAction = null;
+                        if (hasTransport && relOrd.towing_required && !relOrd.pickup_method) nextAction = { msg: isRtl ? 'اختر طريقة استلام سيارتك' : 'Choose how your car will be picked up', btn: isRtl ? 'اختيار طريقة الاستلام ↓' : 'Choose pickup method ↓', go: 'transport' };
+                        else if (sent && needsRenewalAuth) nextAction = { msg: isRtl ? 'أكمل تفويض تجديد الاستمارة ووقّع عليه' : 'Complete and sign the registration renewal authorization', btn: isRtl ? 'إكمال التفويض ↓' : 'Complete authorization ↓', go: 'quote' };
+                        else if (sent && needsDecision) nextAction = isAdditionalOrd
+                          ? { msg: isRtl ? 'وصلك عرض سعر إضافي من الورشة' : 'The workshop sent you an additional quotation', btn: isRtl ? 'مراجعة العرض الإضافي ↓' : 'Review additional quotation ↓', go: 'quote' }
+                          : { msg: isRtl ? 'راجع عرض السعر ووافق على الخدمات' : 'Review the quotation and approve the services', btn: isRtl ? 'مراجعة عرض السعر ↓' : 'Review quotation ↓', go: 'quote' };
+                        else if (sent && relOrd.customer_rejected && !relOrd.customer_approved && relOrd.phone_rejection_needs_signature && !relOrd.phone_rejection_signed_at) nextAction = { msg: isRtl ? 'وقّع لتأكيد رفض الخدمات' : 'Sign to confirm rejecting the services', btn: isRtl ? 'التوقيع ↓' : 'Sign ↓', go: 'quote' };
+                        else if (a.is_quote_request && !a.appointment_date && relOrd?.customer_approved) nextAction = { msg: isRtl ? 'تمت الموافقة على عرض السعر — احجز موعد استلام السيارة' : "You've approved the quotation — book a drop-off time", btn: isRtl ? 'احجز موعد' : 'Book appointment', onClick: () => { setBookingAppt(a); setBookingJcId(jcRaw.id); setBookDate(''); setBookTimeKey(''); } };
+                        else if (towingFeeDue) nextAction = { msg: isRtl ? 'ادفع رسوم النقل بالساطحة' : 'Pay the flatbed fee', btn: isRtl ? 'الدفع ↓' : 'Pay ↓', go: 'transport' };
+                        else if (sent && relOrd.customer_approved && remainingAll > 0.001) nextAction = { msg: isRtl ? `المبلغ المتبقي ${remainingAll.toFixed(3)} ر.ق` : `${remainingAll.toFixed(3)} QAR remaining`, btn: isRtl ? 'الذهاب إلى الدفع ↓' : 'Go to payment ↓', go: 'billing', tone: 'pay' };
+                        const curLabel = tr[jc.is_parts_only ? `jc_parts_${jc.job_status}` : `jc_${jc.job_status}`];
+                        const curSince = getStatusTimes(jc.status_history, jc.job_status)?.start;
+                        const overrideTimeline = partsOverride || rejectedOverride || jc.job_status === 'rejected_closed';
+                        const jumps = [
+                          ['status', isRtl ? 'الحالة' : 'Status'],
+                          (sent || linkedPO) && ['billing', isRtl ? 'الحساب' : 'Billing'],
+                          mediaCount > 0 && ['media', isRtl ? 'الصور والفيديو' : 'Media'],
+                          hasDocs && ['docs', isRtl ? 'المستندات' : 'Documents'],
+                        ].filter(Boolean);
+                        return (
+                      <div className="p-3 space-y-3" style={{ background:'linear-gradient(180deg,#f7f1e8,#efe6d8)' }} dir={isRtl ? 'rtl' : 'ltr'}>
+                        {jumps.length > 1 && (
+                          <div className="flex gap-1.5">
+                            {jumps.map(([k, lbl], ji) => (
+                              <button key={k} type="button" onClick={() => goTo(k)} className="flex-1 py-2 rounded-xl text-xs font-extrabold transition-all active:scale-95"
+                                style={ji === 0 ? ORDER_BTN_3D('#8f3b46','#5e232b','#3d151b') : { background:'linear-gradient(180deg,#fff,#eceae6)', color:'#374151', boxShadow:'0 2px 0 #d6d2cb, 0 3px 6px rgba(0,0,0,0.08), inset 0 1px 0 #fff' }}>
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {nextAction && (
+                          <div className="rounded-2xl p-3" style={nextAction.tone === 'pay'
+                            ? { background:'linear-gradient(180deg,#f0fdf4,#dcfce7)', boxShadow:'0 0 0 2px #16a34a, 0 12px 24px -8px rgba(22,163,74,0.4), inset 0 1px 0 #fff' }
+                            : { background:'linear-gradient(180deg,#fff5f5,#fde4e4)', boxShadow:'0 0 0 2px #ef4444, 0 12px 24px -8px rgba(239,68,68,0.45), inset 0 1px 0 #fff' }}>
+                            <p className="text-xs font-extrabold" style={{ color: nextAction.tone === 'pay' ? '#15803d' : '#b91c1c' }}>{isRtl ? '⚡ المطلوب منك الآن' : '⚡ What you need to do now'}</p>
+                            <p className="text-[15px] font-extrabold mt-1 mb-2.5" style={{ color:'#1f2937' }}>{nextAction.msg}</p>
+                            <button type="button" onClick={() => nextAction.onClick ? nextAction.onClick() : goTo(nextAction.go)}
+                              className="w-full py-2.5 rounded-xl text-sm font-black"
+                              style={nextAction.tone === 'pay' ? ORDER_BTN_3D('#34d399','#15803d','#166534') : ORDER_BTN_3D('#f87171','#dc2626','#991b1b')}>
+                              {nextAction.btn}
+                            </button>
+                          </div>
+                        )}
+
+                        <OrderSection id={sid('status')} num={nx()} title={isRtl ? 'حالة الطلب' : 'Order Status'} right={curSince ? (isRtl ? `آخر تحديث ${relTimeAr(new Date(curSince), isRtl)}` : `Updated ${relTimeAr(new Date(curSince), isRtl)}`) : null}>
+                          {overrideTimeline ? (
+                            <JobStatusTimeline jobCard={jc} isRtl={isRtl} tr={tr} textColor={cc.txt} mutedColor={cc.sub} fg={cc.fg}
+                              receptionVideos={[]} workshopVideos={[]} openVideoId={openVideoId} setOpenVideoId={setOpenVideoId} partsOverride={partsOverride} rejectedOverride={rejectedOverride}/>
+                          ) : (
+                            <>
+                              <JobStatusStrip jobCard={jc} isRtl={isRtl} tr={tr}/>
+                              {curLabel && (
+                                <div className="rounded-xl px-3 py-2 mt-2 text-[12.5px] font-bold" style={{ background:'#fffbeb', color:'#78350f' }}>
+                                  {isRtl ? `الحالة الحالية: ${curLabel}` : `Current status: ${curLabel}`}
+                                </div>
+                              )}
+                              <OrderCollapsible label={isRtl ? 'عرض السجل الكامل ⌄' : 'Show full history ⌄'} hideLabel={isRtl ? 'إخفاء السجل الكامل ⌃' : 'Hide full history ⌃'}>
+                                <JobStatusTimeline jobCard={jc} isRtl={isRtl} tr={tr} textColor={cc.txt} mutedColor={cc.sub} fg={cc.fg}
+                                  receptionVideos={[]} workshopVideos={[]} openVideoId={openVideoId} setOpenVideoId={setOpenVideoId} partsOverride={false} rejectedOverride={false}/>
+                              </OrderCollapsible>
+                            </>
+                          )}
                       {linkedPO && (
-                        <div className="px-4 pt-3">
+                        <div className="mt-3">
                           <button type="button" onClick={e => { e.stopPropagation(); setViewPartOrder(linkedPO); }}
                             className="flex items-center gap-1.5 text-sm font-bold px-3 py-1.5 rounded-xl transition-all active:scale-95"
-                            style={{ background:'rgba(255,255,255,0.15)', border:'1px solid rgba(255,255,255,0.25)', color:'#fff' }}>
+                            style={ORDER_BTN_3D('#93404b','#5e232b','#3d151b')}>
                             {isRtl ? 'عرض تفاصيل الطلب والسعر' : 'View request & price details'}
                           </button>
                         </div>
                       )}
-                      {/* ── العنوان (الخدمات المعتمدة) والشكوى وملاحظات الموظف — كانت جوه الهيدر الدايم الظهور، اتنقلت هنا عشان الهيدر يفضل صغير ── */}
-                      {(() => {
-                        const svcs = parseServices(a.service_type);
-                        let titleNode;
-                        if (svcs) {
-                          titleNode = (
-                            <div className="flex flex-wrap gap-1 mb-1">
-                              {svcs.map((s, i) => (
-                                <span key={i} className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                                  style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
-                                  {s.name || s}
-                                </span>
-                              ))}
+                          {(jc.pickup_driver_id || jc.return_driver_id) && !(jc.pickup_tracking_active || jc.return_tracking_active) && (
+                            <div className="mt-2.5">
+                              <TrackingCard jc={jc} car={car} carBrands={carBrandsRef} profile={profile} isRtl={isRtl} pickupMethod={relOrd?.pickup_method} returnMethod={relOrd?.return_pickup_method}/>
                             </div>
-                          );
-                        } else {
-                          // Walk-in appointments store the literal Arabic placeholder
-                          // "استقبال مباشر" as service_type since there's no formal service
-                          // list yet — once staff build the quotation, the real approved
-                          // service names live on the order's items instead, and are both a
-                          // truer title and correctly bilingual (the raw placeholder isn't).
-                          const approvedServiceNames = relOrd?.order_items?.length ? [...new Set(
-                            relOrd.order_items
-                              .filter(it => {
-                                if (!relOrd.customer_approved && !relOrd.customer_rejected) return true;
-                                const decisions = relOrd.service_decisions || {};
-                                const k = it.service_name?.group_id || it.service_name?.ar || it.service_name?.en;
-                                return !k || decisions[k] !== 'rejected';
-                              })
-                              .map(it => (isRtl ? it.service_name?.ar : it.service_name?.en) || it.service_name?.ar || it.service_name?.en)
-                              .filter(Boolean)
-                          )] : [];
-                          const svcLabel = approvedServiceNames.length ? approvedServiceNames.join(' · ') : (a.service_type || '—');
-                          titleNode = <p className="text-base font-bold" style={{ color:cc.txt }}>{svcLabel}</p>;
-                        }
-                        return (
-                          <div className="px-4 pt-3">
-                            {!linkedPO && titleNode}
-                            {jc.customer_complaints && (
-                              <p className="text-base font-bold mt-1.5" style={{ color:cc.txt }}>{jc.customer_complaints}</p>
-                            )}
-                            {jc.general_notes?.ar && (
-                              <p className="text-sm mt-1.5" style={{ color:cc.sub }}>
-                                📝 {isRtl ? jc.general_notes.ar : (jc.general_notes.en || jc.general_notes.ar)}
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })()}
-                      {/* ── الجدول الزمني لحالة أمر الشغل (وفيديوهات الاستلام والورشة تحت خطواتها) ── */}
-                      <div className="px-4 pt-3 pb-1">
-                        {(() => {
-                          let receptionVideos = [];
-                          try { receptionVideos = JSON.parse(jc.reception_videos || '[]'); } catch {}
-                          if (!receptionVideos.length && jc.reception_video_url) receptionVideos = [jc.reception_video_url];
-                          let workshopVideos = [];
-                          try { workshopVideos = JSON.parse(jc.workshop_notes_videos || '[]'); } catch {}
-                          return (
-                            <JobStatusTimeline jobCard={jc} isRtl={isRtl} tr={tr} textColor={cc.txt} mutedColor={cc.sub} fg={cc.fg}
-                              receptionVideos={receptionVideos} workshopVideos={workshopVideos}
-                              openVideoId={openVideoId} setOpenVideoId={setOpenVideoId} partsOverride={partsOverride} rejectedOverride={rejectedOverride}/>
-                          );
-                        })()}
-                      </div>
+                          )}
+                        </OrderSection>
 
-                      {/* ── فحص الكمبيوتر ── */}
-                      {(() => {
-                        let computerScans = [];
-                        try { computerScans = JSON.parse(jc.computer_scan_urls || '[]'); } catch {}
-                        if (!computerScans.length) return null;
-                        return (
-                          <div className="px-4 pb-1 space-y-1.5">
-                            {computerScans.map((url, idx) => {
-                              const label = (isRtl ? `فحص الكمبيوتر ${computerScans.length > 1 ? idx + 1 : ''}` : `Computer Scan ${computerScans.length > 1 ? idx + 1 : ''}`).trim();
-                              const ext = /\.([a-zA-Z0-9]{2,5})(\?|$)/.exec(url || '')?.[1] || 'pdf';
-                              return (
-                                <div key={idx} className="flex items-center gap-2">
-                                  <a href={url} target="_blank" rel="noreferrer"
-                                    className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-all truncate"
-                                    style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
-                                    🖥️ {label}
-                                  </a>
-                                  <button onClick={() => downloadMedia(url, `${label}.${ext}`)}
-                                    title={isRtl?'تحميل':'Download'}
-                                    className="flex items-center justify-center w-9 h-9 rounded-xl flex-shrink-0 transition-all active:scale-95"
-                                    style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
-                                    <Download size={14}/>
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
+                        {(jc.pickup_tracking_active || jc.return_tracking_active) && (
+                          <TrackingCard jc={jc} car={car} carBrands={carBrandsRef} profile={profile} isRtl={isRtl} pickupMethod={relOrd?.pickup_method} returnMethod={relOrd?.return_pickup_method}/>
+                        )}
 
-                      {/* ── تجديد الاستمارة: التفويض + نتيجة الفحص الفني ── */}
-                      {(a.renewal_request?.authorization || jc.inspection_result) && (() => {
-                        let inspectionPhotos = [];
-                        try { inspectionPhotos = JSON.parse(jc.inspection_image_urls || '[]'); } catch {}
+                        {hasTransport && (
+                          <OrderSection id={sid('transport')} title={isRtl ? '🚛 نقل السيارة' : '🚛 Vehicle Transport'}>
+                      {/* ── نقل السيارة بالساطحة (ذهاب + عودة) — يجب حسمها ودفعها (لو مطلوب دفع) قبل أي شيء تاني ──
+                          Outbound is a decision the customer makes (team vs flatbed); return is
+                          staff-set (they know the car's ready and how it's getting back), so it's
+                          shown informationally only. Both legs' flatbed fees, if any, are paid
+                          together as one combined amount — payments aren't split per leg in the DB. */}
+                      {relOrd && (relOrd.towing_required || relOrd.return_towing_required) && (() => {
+                        const towingPaidSoFar = (relOrd.payments || []).filter(p=>p.purpose==='towing').reduce((s,p)=>s+Number(p.amount||0),0);
+                        const pickupFlatbedPrice = Number(relOrd.flatbed_price || 0);
+                        const returnFlatbedPrice = Number(relOrd.return_flatbed_price || 0);
+                        const pickupDue = (relOrd.towing_required && relOrd.pickup_method === 'flatbed') ? pickupFlatbedPrice : 0;
+                        const returnDue = (relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed') ? returnFlatbedPrice : 0;
+                        const totalTowingDue = pickupDue + returnDue;
+                        const towingRemaining = Math.max(totalTowingDue - towingPaidSoFar, 0);
+                        const towingCoveredByPayments = totalTowingDue > 0 && towingRemaining <= 0.001;
                         return (
-                          <div className="px-4 pb-1 space-y-1.5">
-                            {a.renewal_request?.authorization && (
-                              <button onClick={() => openAuthorizationLetter(a.renewal_request.authorization)}
-                                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-all active:scale-[0.98]"
-                                style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
-                                <FileImage size={14}/>{isRtl ? 'عرض خطاب التفويض' : 'View authorization letter'}
-                              </button>
+                          <div className="space-y-2">
+                            {relOrd.towing_required && (
+                              !relOrd.pickup_method ? (
+                                <>
+                                  <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? 'كيف تحب استلام سيارتك؟' : 'How would you like your car picked up?'}</p>
+                                  <div className="flex gap-2">
+                                    <button disabled={choosingPickup===relOrd.id} onClick={()=>choosePickupMethod(relOrd,'team')}
+                                      className="flex-1 py-2.5 rounded-xl text-sm font-black transition-all active:scale-95 disabled:opacity-50"
+                                      style={{ background: cc?cc.fg:C.gold, color: cc?cc.bg:C.btnTxt }}>
+                                      {isRtl ? 'أحد أفراد فريقنا (مجانًا)' : 'Our Team (Free)'}
+                                    </button>
+                                    <button disabled={choosingPickup===relOrd.id} onClick={()=>choosePickupMethod(relOrd,'flatbed')}
+                                      className="flex-1 py-2.5 rounded-xl text-sm font-black border transition-all active:scale-95 disabled:opacity-50"
+                                      style={{ borderColor: cc?cc.fg:C.gold, color: cc?cc.txt:C.text }}>
+                                      {isRtl ? 'ساطحة' : 'Flatbed Tow'}
+                                    </button>
+                                  </div>
+                                </>
+                              ) : relOrd.pickup_method === 'team' ? (
+                                // Team pickup has no staff-set "completed" flag of its own
+                                // (towing_completed is only ever written for the flatbed
+                                // path) — once the job card's own status has reached
+                                // car_received or later, the car plainly already got
+                                // picked up, so the message should stop reading as a
+                                // future promise.
+                                !jc?.is_parts_only && JOB_STATUS_ORDER.indexOf(jc?.job_status) >= JOB_STATUS_ORDER.indexOf('car_received') ? (
+                                  <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم استلام سيارتك بواسطة أحد أفراد فريقنا.' : '✅ Your car has been picked up by one of our team members.'}</p>
+                                ) : (
+                                  <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? '✅ سيتم استلام سيارتك بواسطة أحد أفراد فريقنا.' : '✅ Your car will be picked up by one of our team members.'}</p>
+                                )
+                              ) : (
+                                <>
+                                  {relOrd.towing_completed && (
+                                    <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم نقل السيارة.' : '✅ Car has been picked up.'}</p>
+                                  )}
+                                  {pickupFlatbedPrice <= 0 && !relOrd.towing_completed && (
+                                    <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? 'سيتم التواصل معك من أحد أفراد فريقنا لتحديد الموقع والتكلفة.' : 'One of our team members will contact you to determine the location and cost.'}</p>
+                                  )}
+                                </>
+                              )
                             )}
-                            {jc.inspection_result && (
-                              <div className="rounded-xl px-3 py-2 text-sm font-bold" style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
-                                <span>{isRtl ? 'نتيجة الفحص الفني: ' : 'Technical inspection: '}</span>
-                                <span style={{ color: jc.inspection_result === 'passed' ? '#4ade80' : '#f87171' }}>
-                                  {jc.inspection_result === 'passed' ? (isRtl ? 'نجحت ✅' : 'Passed ✅') : (isRtl ? 'رسبت ❌' : 'Failed ❌')}
-                                </span>
-                                {inspectionPhotos.map((url, i) => (
-                                  <a key={i} href={url} target="_blank" rel="noreferrer" className="block mt-1.5 underline font-semibold" style={{ color:cc.fg }}>
-                                    🖼️ {isRtl ? `صورة الفحص الفني ${inspectionPhotos.length > 1 ? i + 1 : ''}` : `Inspection photo ${inspectionPhotos.length > 1 ? i + 1 : ''}`}
-                                  </a>
-                                ))}
-                              </div>
+                            {relOrd.return_towing_required && relOrd.return_pickup_method === 'team' && (
+                              <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? '✅ سيتم توصيل سيارتك بواسطة أحد أفراد فريقنا عند التسليم.' : '✅ Your car will be delivered back by one of our team members.'}</p>
+                            )}
+                            {relOrd.return_towing_completed && (
+                              <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم تسليم السيارة.' : '✅ Car has been delivered.'}</p>
+                            )}
+                            {/* Once staff confirms either leg complete, an unpaid fee no longer
+                                blocks anything below — it just stays here as an outstanding
+                                amount like any other, same as the old single-leg behavior. */}
+                            {totalTowingDue > 0 && (
+                              towingCoveredByPayments ? (
+                                <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم دفع رسوم النقل بالساطحة.' : '✅ Flatbed fees paid.'}</p>
+                              ) : (
+                                <PaymentRow
+                                  label={isRtl ? 'رسوم النقل بالساطحة' : 'Flatbed Fees'}
+                                  amount={towingRemaining}
+                                  status="unpaid"
+                                  canPay={true}
+                                  onPay={() => setPayMethodModal({ orderId: relOrd.id, types: ['towing'], amount: towingRemaining })}
+                                  tr={tr} isRtl={isRtl} cc={cc}
+                                />
+                              )
                             )}
                           </div>
                         );
                       })()}
 
-                      {/* ── احجز موعد الآن — طلب عرض سعر تمت الموافقة عليه ولسه من غير موعد ── */}
-                      {a.is_quote_request && !a.appointment_date && relOrd?.customer_approved && (
-                        <div className="mx-4 mb-3 p-3 rounded-xl flex items-center justify-between gap-3 flex-wrap" style={{ background:`${C.gold}18`, border:`1px solid ${C.gold}50` }}>
-                          <span className="text-sm font-bold" style={{ color:C.gold }}>
-                            {isRtl ? 'تمت الموافقة على عرض السعر — احجز موعد استلام السيارة الآن' : "You've approved the quotation — book a car drop-off time now"}
-                          </span>
-                          <button onClick={() => { setBookingAppt(a); setBookingJcId(jcRaw.id); setBookDate(''); setBookTimeKey(''); }}
-                            className="px-4 py-2 rounded-xl font-black text-sm flex-shrink-0" style={{ background:C.gold, color:C.btnTxt }}>
-                            {isRtl ? 'احجز موعد' : 'Book Appointment'}
-                          </button>
-                        </div>
-                      )}
+                          </OrderSection>
+                        )}
 
-                      {/* ── عرض السعر + موافقة + نقل بالساطحة + الدفع (أوامر الشغل
-                          العادية فقط — أمر الشغل الخاص بقطع الغيار فقط مفيش له
-                          orders/order_items أصلاً، السعر والدفع بتاعه ظاهر
-                          بالفعل فوق من linkedPO) ── */}
-                      {!jc.is_parts_only && (<>
-                      {relOrd?.sent_to_customer ? (
-                        <div className="p-4 space-y-3">
+                        {sent && (
+                          <OrderSection id={sid('quote')} num={nx()} title={isRtl ? 'عرض السعر' : 'Quotation'} right={isAdditionalOrd ? (isRtl ? 'أساسي + إضافي' : 'Original + additional') : null}>
+                            <div className="space-y-3">
                           {/* Requested services + priority + approve/reject selection */}
                           {(() => {
                             const PRIORITY_STYLE = {
@@ -7183,7 +7528,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                                     </div>
                                   )}
                                 </div>
-                                {services.map(s => {
+                                {(() => { const renderSvc = s => {
                                   const liveDecision = getServiceDecision(relOrd.id, s.key); // undefined | 'approved' | 'rejected' — before signing
                                   const decision = relOrd.service_decisions?.[s.key]; // locked-in decision — after signing
                                   const lineItems = (relOrd.order_items || []).filter(i =>
@@ -7322,7 +7667,32 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                                       )}
                                     </div>
                                   );
-                                })}
+                                };
+                                  const decidedSvcs = services.filter(s => relOrd.service_decisions?.[s.key]);
+                                  const pendingSvcs = services.filter(s => !relOrd.service_decisions?.[s.key]);
+                                  if (!(decidedSvcs.length > 0 && pendingSvcs.length > 0)) return services.map(renderSvc);
+                                  const newestAt = (relOrd.order_items || []).filter(i => pendingSvcs.some(s => s.key === (i.service_name?.group_id || i.service_name?.ar || i.service_name?.en)))
+                                    .map(i => i.created_at).filter(Boolean).sort().pop();
+                                  return (
+                                    <>
+                                      <div className="flex items-center justify-between text-[11.5px] font-extrabold" style={{ color:'#6b7280' }}>
+                                        <span>{isRtl ? 'العرض الأساسي' : 'Original quotation'}</span>
+                                        <span style={{ color:'#16a34a' }}>{isRtl ? '✓ تم التوقيع' : '✓ Signed'}</span>
+                                      </div>
+                                      {decidedSvcs.map(renderSvc)}
+                                      <div className="relative rounded-2xl p-3 mt-5 space-y-1.5"
+                                        style={{ background:'linear-gradient(180deg,#fffbeb,#fef3c7)', boxShadow:'0 0 0 2px #D4AF37, 0 14px 26px -10px rgba(201,160,44,0.6), inset 0 1px 0 #fff' }}>
+                                        <span className="absolute -top-3 text-[11px] font-black text-white px-2.5 py-0.5 rounded-full"
+                                          style={{ insetInlineStart:12, background:'linear-gradient(180deg,#f87171,#dc2626)', boxShadow:'0 3px 0 #991b1b, 0 6px 10px rgba(220,38,38,0.35)' }}>
+                                          {isRtl ? 'جديد · عرض سعر إضافي' : 'New · additional quotation'}{newestAt ? ` · ${new Date(newestAt).toLocaleDateString(isRtl?'ar-QA':'en-QA', { day:'numeric', month:'long' })}` : ''}
+                                        </span>
+                                        <div className="pt-1.5 space-y-1.5">{pendingSvcs.map(renderSvc)}</div>
+                                        {renderConfirm()}
+                                        <p className="text-[11px] text-center" style={{ color:'#92400e' }}>{isRtl ? 'لن يتغير شيء في العرض الأساسي الذي وقّعت عليه.' : "Nothing changes in the original quotation you already signed."}</p>
+                                      </div>
+                                    </>
+                                  );
+                                })()}
                               </div>
                             );
                           })()}
@@ -7354,232 +7724,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                               </div>
                             );
                           })()}
-                          {/* Flatbed fee — shown here too (not just in its own block above) so
-                              it's visible as a line item within the same breakdown the customer
-                              reviews right before approving/signing, since it now counts toward
-                              the total below. */}
-                          {relOrd.towing_required && relOrd.pickup_method === 'flatbed' && Number(relOrd.flatbed_price||0) > 0 && (
-                            <div className="rounded-lg overflow-hidden p-3" style={{ background:'rgba(0,0,0,0.08)' }}>
-                              <div className="flex items-center justify-between text-sm">
-                                <span style={{ color:cc.txt }}>{isRtl?'🚛 ساطحة الذهاب':'🚛 Flatbed (Outbound)'}</span>
-                                <span className="font-bold" dir="ltr" style={{ color:cc.fg }}>{Number(relOrd.flatbed_price).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                              </div>
-                            </div>
-                          )}
-                          {relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed' && Number(relOrd.return_flatbed_price||0) > 0 && (
-                            <div className="rounded-lg overflow-hidden p-3" style={{ background:'rgba(0,0,0,0.08)' }}>
-                              <div className="flex items-center justify-between text-sm">
-                                <span style={{ color:cc.txt }}>{isRtl?'🚛 ساطحة العودة':'🚛 Flatbed (Return)'}</span>
-                                <span className="font-bold" dir="ltr" style={{ color:cc.fg }}>{Number(relOrd.return_flatbed_price).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                              </div>
-                            </div>
-                          )}
-                          {/* PDF */}
-                          <button onClick={() => openQuotationPDF(relOrd, a, profile, jc, carBrandsRef, carCatsRef)}
-                            className="flex items-center justify-center gap-2 w-full px-3 py-3 rounded-xl font-black text-base shadow-md hover:shadow-lg active:scale-95 transition-all"
-                            style={{ background:cc.fg, color:'#111111' }}>
-                            <FileImage size={16}/>{isRtl ? 'فتح أمر الشغل PDF' : 'Open Job Card PDF'}
-                          </button>
-                          {/* Total — reflects only the services currently checked (0 until the customer picks any).
-                              Gated on there being a quotation at all (order_items present), not on the total
-                              being positive — a single free/fully-discounted service has a real total of 0
-                              and must still show, instead of looking like the quotation never sent. */}
-                          {(relOrd.order_items?.length > 0) && (() => {
-                            // Spelled out as Services + Flatbed when towing applies, instead of
-                            // just a bare grand total — otherwise the flatbed fee (shown as its
-                            // own line above) looks disconnected from this number, especially
-                            // before any service is approved, when the total is towing-only.
-                            const pickupTowingAmount = (relOrd.towing_required && relOrd.pickup_method === 'flatbed') ? Number(relOrd.flatbed_price||0) : 0;
-                            const returnTowingAmount = (relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed') ? Number(relOrd.return_flatbed_price||0) : 0;
-                            const towingAmount = pickupTowingAmount + returnTowingAmount;
-                            const grandTotal = selectedQuotationTotal(relOrd);
-                            const servicesTotal = rawSelectedItemsTotal(relOrd);
-                            const codeDiscountAmt = Math.min(Number(relOrd.code_discount_amount || 0), rawSelectedItemsTotal(relOrd));
-                            const totalDiscount = selectedQuotationDiscount(relOrd) + Math.min(Number(relOrd.extra_discount_amount || 0), rawSelectedItemsTotal(relOrd));
-                            return (
-                              <div className="rounded-xl px-3 py-2.5 space-y-1.5" style={{ background:'rgba(0,0,0,0.08)' }}>
-                                {towingAmount > 0 && (
-                                  <>
-                                    <div className="flex items-center justify-between text-sm">
-                                      <span style={{ color:cc.sub }}>{isRtl?'إجمالي الخدمات':'Services Total'}</span>
-                                      <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{servicesTotal.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                    </div>
-                                    {pickupTowingAmount > 0 && (
-                                      <div className="flex items-center justify-between text-sm">
-                                        <span style={{ color:cc.sub }}>{isRtl?'🚛 ساطحة الذهاب':'🚛 Flatbed (Outbound)'}</span>
-                                        <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{pickupTowingAmount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                      </div>
-                                    )}
-                                    {returnTowingAmount > 0 && (
-                                      <div className="flex items-center justify-between text-sm">
-                                        <span style={{ color:cc.sub }}>{isRtl?'🚛 ساطحة العودة':'🚛 Flatbed (Return)'}</span>
-                                        <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{returnTowingAmount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                      </div>
-                                    )}
-                                    <div style={{ borderTop:`1px dashed ${cc.sub}40`, margin:'6px 0' }}/>
-                                  </>
-                                )}
-                                {totalDiscount > 0 && (
-                                  <div className="flex items-center justify-between text-sm">
-                                    <span style={{ color:'#dc2626' }}>{isRtl?'إجمالي الخصم':'Total Discount'}</span>
-                                    <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{totalDiscount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                  </div>
-                                )}
-                                {codeDiscountAmt > 0 && (
-                                  <div className="flex items-center justify-between text-sm">
-                                    <span style={{ color:'#dc2626' }}>🎟️ {isRtl?'خصم كود الخصم':'Discount Code'}</span>
-                                    <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{codeDiscountAmt.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                  </div>
-                                )}
-                                <div className="flex items-center justify-between">
-                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'إجمالي عرض السعر:' : 'Quotation Total:'}</span>
-                                  <span className="text-lg font-black" style={{ color:cc.fg }}>{grandTotal.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          {/* Paid / Remaining */}
-                          {(relOrd.order_items?.length > 0) && (() => {
-                            const paidFromPayments = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
-                            // A payment taken before all services were added (so it looked like
-                            // "excess" at the time) is held as a pending wallet credit against
-                            // this order — it's still genuinely money the customer already paid,
-                            // so it must count here too, or Paid/Remaining stay stuck showing the
-                            // quotation as unpaid even after the customer already covered it.
-                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
-                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
-                              .reduce((s,w) => s + Number(w.amount || 0), 0);
-                            const paid = paidFromPayments + pendingExcessRaw;
-                            // Same live, decision-aware total as "Quotation Total" above —
-                            // otherwise this stays pinned to the persisted order total and
-                            // doesn't move as the customer approves/rejects services before
-                            // confirming.
-                            const remaining = selectedQuotationTotal(relOrd) - paid;
-                            const pendingExcess = remaining < -0.001 ? -remaining : 0;
-                            return (
-                              <div className="rounded-xl px-3 py-2 space-y-1" style={{ background:'rgba(0,0,0,0.08)' }}>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'المدفوع:' : 'Paid:'}</span>
-                                  <span className="text-base font-bold" style={{ color:'#22c55e' }}>{paid.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
-                                </div>
-                                <div className="flex items-center justify-between">
-                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'المتبقي:' : 'Remaining:'}</span>
-                                  <span className="text-base font-bold" style={{ color: pendingExcess > 0.001 ? '#ef4444' : remaining > 0.001 ? cc.fg : '#22c55e' }}>{Math.max(remaining,0).toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
-                                </div>
-                                {pendingExcess > 0.001 && (
-                                  <div className="flex items-center justify-between pt-1 mt-1" style={{ borderTop:`1px dashed ${cc.sub}40` }}>
-                                    <span className="text-xs font-bold" style={{ color:C.gold }}>{isRtl ? 'الزيادة:' : 'Overpaid:'}</span>
-                                    <span className="text-base font-bold" style={{ color:C.gold }}>+{pendingExcess.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                          {/* Discount code — only once the quotation is actually signed (not
-                              while services are still being decided, since redeem_discount_code
-                              reduces the CURRENT total_parts_price/total_labor_price directly; a
-                              later decision change would leave an already-applied discount
-                              amount stale against a now-different total) and only while there's
-                              still something left to pay. */}
-                          {relOrd.customer_approved && !(Number(relOrd.code_discount_amount)>0) && (() => {
-                            const paidFromPayments = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
-                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
-                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
-                              .reduce((s,w) => s + Number(w.amount || 0), 0);
-                            const remaining = selectedQuotationTotal(relOrd) - (paidFromPayments + pendingExcessRaw);
-                            if (remaining <= 0.001) return null;
-                            const msg = discountMsg[relOrd.id];
-                            return (
-                              <div className="rounded-xl p-3 space-y-2" style={{ background:'rgba(0,0,0,0.08)' }}>
-                                <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'هل لديك كود خصم؟':'Have a discount code?'}</p>
-                                <div className="flex items-center gap-2">
-                                  <input value={discountInputs[relOrd.id] || ''} onChange={e=>setDiscountInputs(m=>({...m,[relOrd.id]:e.target.value.toUpperCase()}))}
-                                    placeholder={isRtl?'اكتب الكود هنا':'Enter code here'} dir="ltr"
-                                    className="flex-1 px-3 py-2 rounded-lg text-sm outline-none" style={{ background:'rgba(255,255,255,0.08)', color:cc.txt, border:`1px solid ${cc.sub}40` }}/>
-                                  <button onClick={()=>redeemDiscountCode(relOrd.id)} disabled={discountBusyId===relOrd.id || !(discountInputs[relOrd.id]||'').trim()}
-                                    className="px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0 disabled:opacity-40 transition-all active:scale-95"
-                                    style={{ background:C.gold, color:C.btnTxt }}>
-                                    {discountBusyId===relOrd.id ? <Loader2 size={14} className="animate-spin"/> : (isRtl?'تطبيق':'Apply')}
-                                  </button>
-                                </div>
-                                {msg && <p className="text-xs font-bold" style={{ color: msg.type==='error' ? '#ef4444' : '#22c55e' }}>{msg.text}</p>}
-                              </div>
-                            );
-                          })()}
-                          {/* Attached receipts — whether the customer uploaded it themselves or
-                              staff attached it while recording a "فوري"/instant-transfer payment
-                              on their behalf, it lands in the same payments table and shows here
-                              the same way, so there's one shared place both sides can open it. */}
-                          {(relOrd.payments || []).filter(p => p.receipt_url).length > 0 && (
-                            <div className="rounded-lg overflow-hidden p-3 space-y-1.5" style={{ background:'rgba(0,0,0,0.08)' }}>
-                              <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'الإيصالات المرفقة':'Attached Receipts'}</p>
-                              {(relOrd.payments || []).filter(p => p.receipt_url).map(p => (
-                                <div key={p.id} className="flex items-center justify-between text-sm">
-                                  <span style={{ color:cc.txt }}>{Number(p.amount||0).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                                  <button type="button"
-                                    onClick={async () => {
-                                      // Opened synchronously, before the await below, so Safari's
-                                      // popup blocker (which only allows window.open in direct
-                                      // response to the click, not after an async gap) doesn't eat it.
-                                      const win = window.open('', '_blank');
-                                      const url = await resolveSignedUrl(p.receipt_url, 'transfer-receipts');
-                                      if (win) win.location.href = url;
-                                    }}
-                                    className="text-xs font-bold underline" style={{ color:cc.fg }}>
-                                    {isRtl?'عرض الإيصال':'View Receipt'}
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          {/* Invoice — only once staff has issued it AND the balance is fully settled */}
-                          {jc.invoice_ready && (() => {
-                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
-                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
-                              .reduce((s,w) => s + Number(w.amount || 0), 0);
-                            const paid = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0) + pendingExcessRaw;
-                            // Same live, decision-aware total as the "Remaining" figure shown
-                            // above — using the persisted gt here let this gate and that display
-                            // silently disagree whenever a later quotation round changed pricing
-                            // before the customer decided on it.
-                            const remaining = selectedQuotationTotal(relOrd) - paid;
-                            if (remaining > 0.001) return null;
-                            return (
-                              <button onClick={() => printCustomerInvoice(jc, a, relOrd, profile, carBrandsRef, carCatsRef)}
-                                className="flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-xl font-bold text-base transition-all active:scale-95"
-                                style={{ background:'rgba(34,197,94,0.15)', border:'1px solid rgba(34,197,94,0.35)', color:'#16a34a' }}>
-                                <FileImage size={14}/>{isRtl ? 'عرض الفاتورة' : 'View Invoice'}
-                              </button>
-                            );
-                          })()}
-                          {/* Confirm decision — disabled until every service has an explicit approve/reject.
-                              Shown whenever there's fresh work to decide on: either this order was never
-                              decided at all, or (legacy quotations with no per-service breakdown aside)
-                              staff sent an additional quotation later with new undecided services. */}
-                          {(() => {
-                            const allKeys = serviceKeysOf(relOrd);
-                            const hasNewWork = allKeys.length === 0
-                              ? !relOrd.customer_approved && !relOrd.customer_rejected
-                              : undecidedServiceKeys(relOrd.id).length > 0;
-                            if (!hasNewWork) return null;
-                            const canConfirm = allServicesDecided(relOrd.id) && !needsRenewalAuth;
-                            return (
-                              <div>
-                                <button onClick={() => canConfirm && setSigModal({ open:true, orderId:relOrd.id })} disabled={!canConfirm}
-                                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-base font-black transition-all active:scale-95 disabled:active:scale-100 disabled:cursor-not-allowed"
-                                  style={canConfirm ? { background:'#16a34a', color:'#fff' } : { background:'rgba(148,163,184,0.25)', color:cc.sub }}>
-                                  <Check size={15}/>{isRtl ? 'تأكيد القرار والتوقيع' : 'Confirm Decision & Sign'}
-                                </button>
-                                {!canConfirm && (
-                                  <p className="text-[11px] text-center mt-1.5" style={{ color:cc.sub }}>
-                                    {needsRenewalAuth
-                                      ? (isRtl ? 'أكملي ووقّعي تفويض تجديد الاستمارة أعلاه أولًا' : 'Complete and sign the registration renewal authorization above first')
-                                      : (isRtl ? 'حدد "موافق" أو "رفض" لكل خدمة قبل التأكيد' : 'Approve or reject every service before confirming')}
-                                  </p>
-                                )}
-                              </div>
-                            );
-                          })()}
+                          {!isAdditionalOrd && renderConfirm()}
                           {/* Approved summary + signature */}
                           {relOrd.customer_approved && (() => {
                             const decisions = relOrd.service_decisions || {};
@@ -7658,118 +7803,140 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                               </div>
                             );
                           })()}
-                        </div>
-                      ) : null}
+                            </div>
+                          </OrderSection>
+                        )}
 
-                      {/* ── نقل السيارة بالساطحة (ذهاب + عودة) — يجب حسمها ودفعها (لو مطلوب دفع) قبل أي شيء تاني ──
-                          Outbound is a decision the customer makes (team vs flatbed); return is
-                          staff-set (they know the car's ready and how it's getting back), so it's
-                          shown informationally only. Both legs' flatbed fees, if any, are paid
-                          together as one combined amount — payments aren't split per leg in the DB. */}
-                      {relOrd && (relOrd.towing_required || relOrd.return_towing_required) && (() => {
-                        const towingPaidSoFar = (relOrd.payments || []).filter(p=>p.purpose==='towing').reduce((s,p)=>s+Number(p.amount||0),0);
-                        const pickupFlatbedPrice = Number(relOrd.flatbed_price || 0);
-                        const returnFlatbedPrice = Number(relOrd.return_flatbed_price || 0);
-                        const pickupDue = (relOrd.towing_required && relOrd.pickup_method === 'flatbed') ? pickupFlatbedPrice : 0;
-                        const returnDue = (relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed') ? returnFlatbedPrice : 0;
-                        const totalTowingDue = pickupDue + returnDue;
-                        const towingRemaining = Math.max(totalTowingDue - towingPaidSoFar, 0);
-                        const towingCoveredByPayments = totalTowingDue > 0 && towingRemaining <= 0.001;
-                        return (
-                          <div className="px-4 py-3 space-y-2" style={{ borderTop:`1px solid ${C.border}`, background: cc ? `${cc.fg}0d` : undefined }}>
-                            <p className="text-sm font-black" style={{ color: cc?cc.fg:C.gold }}>{isRtl ? '🚛 نقل السيارة' : '🚛 Vehicle Transport'}</p>
-                            {relOrd.towing_required && (
-                              !relOrd.pickup_method ? (
-                                <>
-                                  <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? 'كيف تحب استلام سيارتك؟' : 'How would you like your car picked up?'}</p>
-                                  <div className="flex gap-2">
-                                    <button disabled={choosingPickup===relOrd.id} onClick={()=>choosePickupMethod(relOrd,'team')}
-                                      className="flex-1 py-2.5 rounded-xl text-sm font-black transition-all active:scale-95 disabled:opacity-50"
-                                      style={{ background: cc?cc.fg:C.gold, color: cc?cc.bg:C.btnTxt }}>
-                                      {isRtl ? 'أحد أفراد فريقنا (مجانًا)' : 'Our Team (Free)'}
-                                    </button>
-                                    <button disabled={choosingPickup===relOrd.id} onClick={()=>choosePickupMethod(relOrd,'flatbed')}
-                                      className="flex-1 py-2.5 rounded-xl text-sm font-black border transition-all active:scale-95 disabled:opacity-50"
-                                      style={{ borderColor: cc?cc.fg:C.gold, color: cc?cc.txt:C.text }}>
-                                      {isRtl ? 'ساطحة' : 'Flatbed Tow'}
-                                    </button>
+                        {sent && (
+                          <OrderSection id={sid('billing')} num={nx()} title={isRtl ? 'الحساب' : 'Billing'}>
+                            <div className="space-y-2.5">
+                          {/* Total — reflects only the services currently checked (0 until the customer picks any).
+                              Gated on there being a quotation at all (order_items present), not on the total
+                              being positive — a single free/fully-discounted service has a real total of 0
+                              and must still show, instead of looking like the quotation never sent. */}
+                          {(relOrd.order_items?.length > 0) && (() => {
+                            // Spelled out as Services + Flatbed when towing applies, instead of
+                            // just a bare grand total — otherwise the flatbed fee (shown as its
+                            // own line above) looks disconnected from this number, especially
+                            // before any service is approved, when the total is towing-only.
+                            const pickupTowingAmount = (relOrd.towing_required && relOrd.pickup_method === 'flatbed') ? Number(relOrd.flatbed_price||0) : 0;
+                            const returnTowingAmount = (relOrd.return_towing_required && relOrd.return_pickup_method === 'flatbed') ? Number(relOrd.return_flatbed_price||0) : 0;
+                            const towingAmount = pickupTowingAmount + returnTowingAmount;
+                            const grandTotal = selectedQuotationTotal(relOrd);
+                            const servicesTotal = rawSelectedItemsTotal(relOrd);
+                            const codeDiscountAmt = Math.min(Number(relOrd.code_discount_amount || 0), rawSelectedItemsTotal(relOrd));
+                            const totalDiscount = selectedQuotationDiscount(relOrd) + Math.min(Number(relOrd.extra_discount_amount || 0), rawSelectedItemsTotal(relOrd));
+                            return (
+                              <div className="rounded-xl px-3 py-2.5 space-y-1.5" style={{ background:'rgba(0,0,0,0.08)' }}>
+                                {towingAmount > 0 && (
+                                  <>
+                                    <div className="flex items-center justify-between text-sm">
+                                      <span style={{ color:cc.sub }}>{isRtl?'إجمالي الخدمات':'Services Total'}</span>
+                                      <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{servicesTotal.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                    </div>
+                                    {pickupTowingAmount > 0 && (
+                                      <div className="flex items-center justify-between text-sm">
+                                        <span style={{ color:cc.sub }}>{isRtl?'🚛 ساطحة الذهاب':'🚛 Flatbed (Outbound)'}</span>
+                                        <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{pickupTowingAmount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                      </div>
+                                    )}
+                                    {returnTowingAmount > 0 && (
+                                      <div className="flex items-center justify-between text-sm">
+                                        <span style={{ color:cc.sub }}>{isRtl?'🚛 ساطحة العودة':'🚛 Flatbed (Return)'}</span>
+                                        <span className="font-bold" dir="ltr" style={{ color:cc.txt }}>{returnTowingAmount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                      </div>
+                                    )}
+                                    <div style={{ borderTop:`1px dashed ${cc.sub}40`, margin:'6px 0' }}/>
+                                  </>
+                                )}
+                                {totalDiscount > 0 && (
+                                  <div className="flex items-center justify-between text-sm">
+                                    <span style={{ color:'#dc2626' }}>{isRtl?'إجمالي الخصم':'Total Discount'}</span>
+                                    <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{totalDiscount.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
                                   </div>
-                                </>
-                              ) : relOrd.pickup_method === 'team' ? (
-                                // Team pickup has no staff-set "completed" flag of its own
-                                // (towing_completed is only ever written for the flatbed
-                                // path) — once the job card's own status has reached
-                                // car_received or later, the car plainly already got
-                                // picked up, so the message should stop reading as a
-                                // future promise.
-                                !jc?.is_parts_only && JOB_STATUS_ORDER.indexOf(jc?.job_status) >= JOB_STATUS_ORDER.indexOf('car_received') ? (
-                                  <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم استلام سيارتك بواسطة أحد أفراد فريقنا.' : '✅ Your car has been picked up by one of our team members.'}</p>
-                                ) : (
-                                  <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? '✅ سيتم استلام سيارتك بواسطة أحد أفراد فريقنا.' : '✅ Your car will be picked up by one of our team members.'}</p>
-                                )
-                              ) : (
-                                <>
-                                  {relOrd.towing_completed && (
-                                    <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم نقل السيارة.' : '✅ Car has been picked up.'}</p>
-                                  )}
-                                  {pickupFlatbedPrice <= 0 && !relOrd.towing_completed && (
-                                    <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? 'سيتم التواصل معك من أحد أفراد فريقنا لتحديد الموقع والتكلفة.' : 'One of our team members will contact you to determine the location and cost.'}</p>
-                                  )}
-                                </>
-                              )
-                            )}
-                            {relOrd.return_towing_required && relOrd.return_pickup_method === 'team' && (
-                              <p className="text-sm" style={{ color:cc?cc.txt:C.text }}>{isRtl ? '✅ سيتم توصيل سيارتك بواسطة أحد أفراد فريقنا عند التسليم.' : '✅ Your car will be delivered back by one of our team members.'}</p>
-                            )}
-                            {relOrd.return_towing_completed && (
-                              <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم تسليم السيارة.' : '✅ Car has been delivered.'}</p>
-                            )}
-                            {/* Once staff confirms either leg complete, an unpaid fee no longer
-                                blocks anything below — it just stays here as an outstanding
-                                amount like any other, same as the old single-leg behavior. */}
-                            {totalTowingDue > 0 && (
-                              towingCoveredByPayments ? (
-                                <p className="text-sm font-bold" style={{ color:'#16a34a' }}>{isRtl ? '✅ تم دفع رسوم النقل بالساطحة.' : '✅ Flatbed fees paid.'}</p>
-                              ) : (
-                                <PaymentRow
-                                  label={isRtl ? 'رسوم النقل بالساطحة' : 'Flatbed Fees'}
-                                  amount={towingRemaining}
-                                  status="unpaid"
-                                  canPay={true}
-                                  onPay={() => setPayMethodModal({ orderId: relOrd.id, types: ['towing'], amount: towingRemaining })}
-                                  tr={tr} isRtl={isRtl} cc={cc}
-                                />
-                              )
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {/* Independent of the towing block above — a driver can be assigned and
-                          tracked (job_cards.pickup_driver_id/tracking flags, written instantly)
-                          without staff ever having saved orders.towing_required, so this must
-                          not be gated on that flag. Renders nothing if there's no route yet for
-                          that leg — no gate needed on *_tracking_active here either, since a
-                          still-active leg simply has more pings and a "Live" badge, while a
-                          finished one keeps showing its last route as a recap with a "Last route" badge. */}
-                      {jc && (jc.pickup_driver_id || jc.return_driver_id) && (
-                        <div className="px-4 py-3 space-y-2" style={{ borderTop:`1px solid ${C.border}`, background: cc ? `${cc.fg}0d` : undefined }}>
-                          <p className="text-sm font-black" style={{ color: cc?cc.fg:C.gold }}>{isRtl ? '📍 تتبع السائق' : '📍 Driver Tracking'}</p>
-                          {jc.pickup_driver_id && (
-                            <>
-                              {jc.return_driver_id && <p className="text-xs font-bold" style={{ color:cc?cc.sub:C.muted }}>{isRtl?'رحلة الذهاب':'Outbound'}</p>}
-                              <LiveTrackingMap jobCardId={jc.id} leg="pickup" isRtl={isRtl} active={!!jc.pickup_tracking_active}/>
-                            </>
+                                )}
+                                {codeDiscountAmt > 0 && (
+                                  <div className="flex items-center justify-between text-sm">
+                                    <span style={{ color:'#dc2626' }}>🎟️ {isRtl?'خصم كود الخصم':'Discount Code'}</span>
+                                    <span className="font-bold" dir="ltr" style={{ color:'#dc2626' }}>-{codeDiscountAmt.toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'إجمالي عرض السعر:' : 'Quotation Total:'}</span>
+                                  <span className="text-lg font-black" style={{ color:cc.fg }}>{grandTotal.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                          {pendingQuoteAmt > 0.001 && (
+                            <div className="flex items-center justify-between text-[12.5px] italic px-1" style={{ color:'#a16207' }}>
+                              <span>{isRtl ? '⏳ خدمات بانتظار موافقتك (غير محتسبة في الإجمالي)' : '⏳ Services awaiting your approval (not in the total)'}</span>
+                              <span dir="ltr">+{pendingQuoteAmt.toFixed(3)}</span>
+                            </div>
                           )}
-                          {jc.return_driver_id && (
-                            <>
-                              {jc.pickup_driver_id && <p className="text-xs font-bold" style={{ color:cc?cc.sub:C.muted }}>{isRtl?'رحلة العودة':'Return'}</p>}
-                              <LiveTrackingMap jobCardId={jc.id} leg="return" isRtl={isRtl} active={!!jc.return_tracking_active}/>
-                            </>
+                          {/* Paid / Remaining */}
+                          {(relOrd.order_items?.length > 0) && (() => {
+                            const paidFromPayments = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
+                            // A payment taken before all services were added (so it looked like
+                            // "excess" at the time) is held as a pending wallet credit against
+                            // this order — it's still genuinely money the customer already paid,
+                            // so it must count here too, or Paid/Remaining stay stuck showing the
+                            // quotation as unpaid even after the customer already covered it.
+                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
+                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
+                              .reduce((s,w) => s + Number(w.amount || 0), 0);
+                            const paid = paidFromPayments + pendingExcessRaw;
+                            // Same live, decision-aware total as "Quotation Total" above —
+                            // otherwise this stays pinned to the persisted order total and
+                            // doesn't move as the customer approves/rejects services before
+                            // confirming.
+                            const remaining = selectedQuotationTotal(relOrd) - paid;
+                            const pendingExcess = remaining < -0.001 ? -remaining : 0;
+                            return (
+                              <div className="rounded-xl px-3 py-2 space-y-1" style={{ background:'rgba(0,0,0,0.08)' }}>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'المدفوع:' : 'Paid:'}</span>
+                                  <span className="text-base font-bold" style={{ color:'#22c55e' }}>{paid.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm" style={{ color:cc.sub }}>{isRtl ? 'المتبقي:' : 'Remaining:'}</span>
+                                  <span className="text-base font-bold" style={{ color: pendingExcess > 0.001 ? '#ef4444' : remaining > 0.001 ? cc.fg : '#22c55e' }}>{Math.max(remaining,0).toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
+                                </div>
+                                {pendingExcess > 0.001 && (
+                                  <div className="flex items-center justify-between pt-1 mt-1" style={{ borderTop:`1px dashed ${cc.sub}40` }}>
+                                    <span className="text-xs font-bold" style={{ color:C.gold }}>{isRtl ? 'الزيادة:' : 'Overpaid:'}</span>
+                                    <span className="text-base font-bold" style={{ color:C.gold }}>+{pendingExcess.toFixed(3)} {isRtl ? 'ر.ق' : 'QAR'}</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                          {/* Attached receipts — whether the customer uploaded it themselves or
+                              staff attached it while recording a "فوري"/instant-transfer payment
+                              on their behalf, it lands in the same payments table and shows here
+                              the same way, so there's one shared place both sides can open it. */}
+                          {(relOrd.payments || []).filter(p => p.receipt_url).length > 0 && (
+                            <div className="rounded-lg overflow-hidden p-3 space-y-1.5" style={{ background:'rgba(0,0,0,0.08)' }}>
+                              <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'الإيصالات المرفقة':'Attached Receipts'}</p>
+                              {(relOrd.payments || []).filter(p => p.receipt_url).map(p => (
+                                <div key={p.id} className="flex items-center justify-between text-sm">
+                                  <span style={{ color:cc.txt }}>{Number(p.amount||0).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
+                                  <button type="button"
+                                    onClick={async () => {
+                                      // Opened synchronously, before the await below, so Safari's
+                                      // popup blocker (which only allows window.open in direct
+                                      // response to the click, not after an async gap) doesn't eat it.
+                                      const win = window.open('', '_blank');
+                                      const url = await resolveSignedUrl(p.receipt_url, 'transfer-receipts');
+                                      if (win) win.location.href = url;
+                                    }}
+                                    className="text-xs font-bold underline" style={{ color:cc.fg }}>
+                                    {isRtl?'عرض الإيصال':'View Receipt'}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
                           )}
-                        </div>
-                      )}
-
                       {/* ── الدفع (قطع أولاً ثم شغل اليد) — يعكس الخدمات المختارة/الموافق عليها فقط ── */}
                       {relOrd && (() => {
                         const partsTotal = selectedQuotationTotal(relOrd, 'part');
@@ -7823,7 +7990,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                           ...(laborCoveredByPayments ? [] : ['labor']),
                         ];
                         return (
-                        <div style={{ borderTop:`1px solid ${C.border}` }}>
+                        <div className="-mx-3.5" style={{ borderTop:`1px solid ${cc.div}` }}>
                           {partsTotal > 0 && (
                             <PaymentRow
                               label={(isRtl ? 'قطع الغيار' : 'Parts') + (partsIsPartial ? (isRtl ? ' (المتبقي)' : ' (Remaining)') : '')}
@@ -7858,16 +8025,235 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                         );
                       })()}
 
-                      {/* placeholder for spacing if no quotation yet */}
-                      {!relOrd?.sent_to_customer && (
-                        <div className="px-4 py-3 flex items-center gap-2" style={{ color:C.gold }}>
-                          <Loader2 size={12} className="animate-spin"/>
-                          <span className="text-sm font-bold">{isRtl ? 'جاري إعداد عرض السعر...' : 'Preparing quotation...'}</span>
-                        </div>
-                      )}
-                      </>)}
-                      </>
-                      )}
+                          {/* Discount code — only once the quotation is actually signed (not
+                              while services are still being decided, since redeem_discount_code
+                              reduces the CURRENT total_parts_price/total_labor_price directly; a
+                              later decision change would leave an already-applied discount
+                              amount stale against a now-different total) and only while there's
+                              still something left to pay. */}
+                          {relOrd.customer_approved && !(Number(relOrd.code_discount_amount)>0) && (() => {
+                            const paidFromPayments = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0);
+                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
+                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
+                              .reduce((s,w) => s + Number(w.amount || 0), 0);
+                            const remaining = selectedQuotationTotal(relOrd) - (paidFromPayments + pendingExcessRaw);
+                            if (remaining <= 0.001) return null;
+                            const msg = discountMsg[relOrd.id];
+                            return (
+                              <div className="rounded-xl p-3 space-y-2" style={{ background:'rgba(0,0,0,0.08)' }}>
+                                <p className="text-sm font-bold" style={{ color:cc.sub }}>{isRtl?'هل لديك كود خصم؟':'Have a discount code?'}</p>
+                                <div className="flex items-center gap-2">
+                                  <input value={discountInputs[relOrd.id] || ''} onChange={e=>setDiscountInputs(m=>({...m,[relOrd.id]:e.target.value.toUpperCase()}))}
+                                    placeholder={isRtl?'اكتب الكود هنا':'Enter code here'} dir="ltr"
+                                    className="flex-1 px-3 py-2 rounded-lg text-sm outline-none" style={{ background:'rgba(255,255,255,0.08)', color:cc.txt, border:`1px solid ${cc.sub}40` }}/>
+                                  <button onClick={()=>redeemDiscountCode(relOrd.id)} disabled={discountBusyId===relOrd.id || !(discountInputs[relOrd.id]||'').trim()}
+                                    className="px-4 py-2 rounded-lg text-sm font-bold flex-shrink-0 disabled:opacity-40 transition-all active:scale-95"
+                                    style={{ background:C.gold, color:C.btnTxt }}>
+                                    {discountBusyId===relOrd.id ? <Loader2 size={14} className="animate-spin"/> : (isRtl?'تطبيق':'Apply')}
+                                  </button>
+                                </div>
+                                {msg && <p className="text-xs font-bold" style={{ color: msg.type==='error' ? '#ef4444' : '#22c55e' }}>{msg.text}</p>}
+                              </div>
+                            );
+                          })()}
+                            </div>
+                          </OrderSection>
+                        )}
+                        {!jc.is_parts_only && !relOrd?.sent_to_customer && (
+                          <OrderSection id={sid('quote')} num={nx()} title={isRtl ? 'عرض السعر' : 'Quotation'}>
+                            <div className="flex items-center gap-2 text-sm font-bold" style={{ color:'#a16207' }}>
+                              <Loader2 size={13} className="animate-spin"/>{isRtl ? 'جارٍ إعداد عرض السعر...' : 'Preparing quotation...'}
+                            </div>
+                          </OrderSection>
+                        )}
+
+                        {mediaCount > 0 && (
+                          <OrderSection id={sid('media')} num={nx()} title={isRtl ? 'الصور والفيديوهات' : 'Photos & Videos'} right={String(mediaCount)}>
+                            <MediaGallery groups={mediaGroups} isRtl={isRtl}/>
+                          </OrderSection>
+                        )}
+
+                        {hasDocs && (
+                          <OrderSection id={sid('docs')} num={nx()} title={isRtl ? 'المستندات' : 'Documents'}>
+                            <div className="space-y-2">
+                          {sent && (<>
+                          {/* PDF */}
+                          <button onClick={() => openQuotationPDF(relOrd, a, profile, jc, carBrandsRef, carCatsRef)}
+                            className="flex items-center justify-center gap-2 w-full px-3 py-3 rounded-xl font-black text-base shadow-md hover:shadow-lg active:scale-95 transition-all"
+                            style={ORDER_BTN_3D('#93404b','#5e232b','#3d151b')}>
+                            <FileImage size={16}/>{isRtl ? 'فتح أمر الشغل PDF' : 'Open Job Card PDF'}
+                          </button>
+                          </>)}
+                          {sent && (<>
+                          {/* Invoice — only once staff has issued it AND the balance is fully settled */}
+                          {jc.invoice_ready && (() => {
+                            const pendingExcessRaw = (relOrd.wallet_transactions || [])
+                              .filter(w => w.type === 'overpayment_credit' && w.status === 'pending')
+                              .reduce((s,w) => s + Number(w.amount || 0), 0);
+                            const paid = (relOrd.payments || []).reduce((s,p)=>s+Number(p.amount||0),0) + pendingExcessRaw;
+                            // Same live, decision-aware total as the "Remaining" figure shown
+                            // above — using the persisted gt here let this gate and that display
+                            // silently disagree whenever a later quotation round changed pricing
+                            // before the customer decided on it.
+                            const remaining = selectedQuotationTotal(relOrd) - paid;
+                            if (remaining > 0.001) return null;
+                            return (
+                              <button onClick={() => printCustomerInvoice(jc, a, relOrd, profile, carBrandsRef, carCatsRef)}
+                                className="flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-xl font-bold text-base transition-all active:scale-95"
+                                style={{ background:'rgba(34,197,94,0.15)', border:'1px solid rgba(34,197,94,0.35)', color:'#16a34a' }}>
+                                <FileImage size={14}/>{isRtl ? 'عرض الفاتورة' : 'View Invoice'}
+                              </button>
+                            );
+                          })()}
+                          </>)}
+                          {jc.invoice_ready && sent && remainingAll > 0.001 && (
+                            <p className="text-[11.5px] text-center" style={{ color:'#9ca3af' }}>{isRtl ? '🧾 تظهر الفاتورة بعد سداد المبلغ بالكامل' : '🧾 The invoice appears once fully paid'}</p>
+                          )}
+                      {/* ── فحص الكمبيوتر ── */}
+                      {(() => {
+                        let computerScans = [];
+                        try { computerScans = JSON.parse(jc.computer_scan_urls || '[]'); } catch {}
+                        if (!computerScans.length) return null;
+                        return (
+                          <div className="space-y-1.5">
+                            {computerScans.map((url, idx) => {
+                              const label = (isRtl ? `فحص الكمبيوتر ${computerScans.length > 1 ? idx + 1 : ''}` : `Computer Scan ${computerScans.length > 1 ? idx + 1 : ''}`).trim();
+                              const ext = /\.([a-zA-Z0-9]{2,5})(\?|$)/.exec(url || '')?.[1] || 'pdf';
+                              return (
+                                <div key={idx} className="flex items-center gap-2">
+                                  <a href={url} target="_blank" rel="noreferrer"
+                                    className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-all truncate"
+                                    style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
+                                    🖥️ {label}
+                                  </a>
+                                  <button onClick={() => downloadMedia(url, `${label}.${ext}`)}
+                                    title={isRtl?'تحميل':'Download'}
+                                    className="flex items-center justify-center w-9 h-9 rounded-xl flex-shrink-0 transition-all active:scale-95"
+                                    style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
+                                    <Download size={14}/>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
+                      {/* ── تجديد الاستمارة: التفويض + نتيجة الفحص الفني ── */}
+                      {(a.renewal_request?.authorization || jc.inspection_result) && (() => {
+                        let inspectionPhotos = [];
+                        try { inspectionPhotos = JSON.parse(jc.inspection_image_urls || '[]'); } catch {}
+                        return (
+                          <div className="space-y-1.5">
+                            {a.renewal_request?.authorization && (
+                              <button onClick={() => openAuthorizationLetter(a.renewal_request.authorization)}
+                                className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-all active:scale-[0.98]"
+                                style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
+                                <FileImage size={14}/>{isRtl ? 'عرض خطاب التفويض' : 'View authorization letter'}
+                              </button>
+                            )}
+                            {jc.inspection_result && (
+                              <div className="rounded-xl px-3 py-2 text-sm font-bold" style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
+                                <span>{isRtl ? 'نتيجة الفحص الفني: ' : 'Technical inspection: '}</span>
+                                <span style={{ color: jc.inspection_result === 'passed' ? '#4ade80' : '#f87171' }}>
+                                  {jc.inspection_result === 'passed' ? (isRtl ? 'نجحت ✅' : 'Passed ✅') : (isRtl ? 'رسبت ❌' : 'Failed ❌')}
+                                </span>
+                                {inspectionPhotos.map((url, i) => (
+                                  <a key={i} href={url} target="_blank" rel="noreferrer" className="block mt-1.5 underline font-semibold" style={{ color:cc.fg }}>
+                                    🖼️ {isRtl ? `صورة الفحص الفني ${inspectionPhotos.length > 1 ? i + 1 : ''}` : `Inspection photo ${inspectionPhotos.length > 1 ? i + 1 : ''}`}
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                            </div>
+                          </OrderSection>
+                        )}
+
+                        <OrderSection id={sid('details')} num={nx()} title={isRtl ? 'تفاصيل الطلب' : 'Order Details'}>
+                      {/* ── العنوان (الخدمات المعتمدة) والشكوى وملاحظات الموظف — كانت جوه الهيدر الدايم الظهور، اتنقلت هنا عشان الهيدر يفضل صغير ── */}
+                      {(() => {
+                        const svcs = parseServices(a.service_type);
+                        let titleNode;
+                        if (svcs) {
+                          titleNode = (
+                            <div className="flex flex-wrap gap-1 mb-1">
+                              {svcs.map((s, i) => (
+                                <span key={i} className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                                  style={{ background:'rgba(0,0,0,0.10)', color:cc.txt }}>
+                                  {s.name || s}
+                                </span>
+                              ))}
+                            </div>
+                          );
+                        } else {
+                          // Walk-in appointments store the literal Arabic placeholder
+                          // "استقبال مباشر" as service_type since there's no formal service
+                          // list yet — once staff build the quotation, the real approved
+                          // service names live on the order's items instead, and are both a
+                          // truer title and correctly bilingual (the raw placeholder isn't).
+                          const approvedServiceNames = relOrd?.order_items?.length ? [...new Set(
+                            relOrd.order_items
+                              .filter(it => {
+                                if (!relOrd.customer_approved && !relOrd.customer_rejected) return true;
+                                const decisions = relOrd.service_decisions || {};
+                                const k = it.service_name?.group_id || it.service_name?.ar || it.service_name?.en;
+                                return !k || decisions[k] !== 'rejected';
+                              })
+                              .map(it => (isRtl ? it.service_name?.ar : it.service_name?.en) || it.service_name?.ar || it.service_name?.en)
+                              .filter(Boolean)
+                          )] : [];
+                          const svcLabel = approvedServiceNames.length ? approvedServiceNames.join(' · ') : (a.service_type || '—');
+                          titleNode = <p className="text-base font-bold" style={{ color:cc.txt }}>{svcLabel}</p>;
+                        }
+                        return (
+                          <div>
+                            {!linkedPO && titleNode}
+                            {jc.customer_complaints && (
+                              <p className="text-base font-bold mt-1.5" style={{ color:cc.txt }}>{jc.customer_complaints}</p>
+                            )}
+                            {jc.general_notes?.ar && (
+                              <p className="text-sm mt-1.5" style={{ color:cc.sub }}>
+                                📝 {isRtl ? jc.general_notes.ar : (jc.general_notes.en || jc.general_notes.ar)}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                          <div className="mt-2 space-y-0">
+                            {car && (
+                              <div className="flex items-center justify-between gap-2 text-[13px] py-1.5" style={{ borderBottom:'1px solid #f3f4f6' }}>
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'السيارة' : 'Car'}</span>
+                                <span className="font-bold text-end" style={{ color:'#1f2937' }}>{[carTypeLabel(car, carBrandsRef, lang), carCategoryLabel(car, carCatsRef, lang), car.production_year].filter(Boolean).join(' · ')}{car.plate_number ? ` · ${car.plate_number}` : ''}</span>
+                              </div>
+                            )}
+                            {a.appointment_date && (
+                              <div className="flex items-center justify-between gap-2 text-[13px] py-1.5" style={{ borderBottom:'1px solid #f3f4f6' }}>
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'تاريخ الموعد' : 'Appointment date'}</span>
+                                <span className="font-bold" style={{ color:'#1f2937' }}>{a.appointment_date}</span>
+                              </div>
+                            )}
+                            {jc.mileage_in && (
+                              <div className="flex items-center justify-between gap-2 text-[13px] py-1.5" style={{ borderBottom:'1px solid #f3f4f6' }}>
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'قراءة العداد عند الاستلام' : 'Mileage at pickup'}</span>
+                                <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_in).toLocaleString('en-US')} {isRtl ? 'كم' : 'km'}</span>
+                              </div>
+                            )}
+                            {jc.mileage_out && (
+                              <div className="flex items-center justify-between gap-2 text-[13px] py-1.5">
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'قراءة العداد عند التسليم' : 'Mileage at delivery'}</span>
+                                <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_out).toLocaleString('en-US')} {isRtl ? 'كم' : 'km'}</span>
+                              </div>
+                            )}
+                          </div>
+                        </OrderSection>
+                      </div>
+                        );
+                      })()}
+
                     </div>
                   );
                 })}
@@ -9611,6 +9997,103 @@ function HistoryOrderDetail({ jobCard, order, car, appt, profile, isRtl, tr, ope
 }
 
 // ── PROFILE VIEW ───────────────────────────────────────────────────────
+// Customer's home location (profiles.home_lat/home_lng) — pinned on the
+// driver-tracking map and available to staff for pickups. Center-pin
+// picker: the customer pans the map under a fixed pin, which is easier on
+// a phone than dragging a marker.
+function HomeLocationCard({ isRtl, user, profile, onSaved }) {
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  const { isLoaded } = useJsApiLoader({ id: 'sndk-google-maps', googleMapsApiKey: apiKey || '' });
+  const saved = (profile?.home_lat != null && profile?.home_lng != null) ? { lat: Number(profile.home_lat), lng: Number(profile.home_lng) } : null;
+  const [editing, setEditing] = useState(false);
+  const [center, setCenter] = useState(saved || { lat: 25.2854, lng: 51.5310 });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const mapRef = useRef(null);
+  const pc = CARD_BG_CYCLE[1];
+  const startEdit = () => { setCenter(saved || { lat: 25.2854, lng: 51.5310 }); setMsg(''); setEditing(true); };
+  const useMyLocation = () => {
+    if (!navigator.geolocation) { setMsg(isRtl ? 'المتصفح لا يدعم تحديد الموقع.' : 'Your browser does not support location.'); return; }
+    setBusy(true); setMsg('');
+    navigator.geolocation.getCurrentPosition(
+      pos => { const c = { lat: pos.coords.latitude, lng: pos.coords.longitude }; setCenter(c); mapRef.current?.panTo(c); mapRef.current?.setZoom(17); setEditing(true); setBusy(false); },
+      () => { setBusy(false); setMsg(isRtl ? 'تعذّر تحديد موقعك. اسمح للمتصفح بالوصول إلى الموقع أو حرّك الخريطة يدويًا.' : 'Could not get your location. Allow location access or move the map manually.'); setEditing(true); },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  };
+  const save = async () => {
+    const c = mapRef.current?.getCenter();
+    const lat = c ? c.lat() : center.lat; const lng = c ? c.lng() : center.lng;
+    setBusy(true);
+    const { error } = await supabase.from('profiles').update({ home_lat: lat, home_lng: lng, home_location_updated_at: new Date().toISOString() }).eq('id', user.id);
+    setBusy(false);
+    if (error) { setMsg((isRtl ? 'خطأ: ' : 'Error: ') + error.message); return; }
+    setEditing(false); setMsg(isRtl ? '✅ تم حفظ موقع منزلك.' : '✅ Home location saved.');
+    onSaved?.();
+  };
+  const remove = async () => {
+    if (!window.confirm(isRtl ? 'هل تريد حذف موقع المنزل؟' : 'Remove your home location?')) return;
+    setBusy(true);
+    await supabase.from('profiles').update({ home_lat: null, home_lng: null, home_location_updated_at: new Date().toISOString() }).eq('id', user.id);
+    setBusy(false); setMsg(''); onSaved?.();
+  };
+  return (
+    <div className="rounded-2xl overflow-hidden p-5 space-y-3" style={{ background:pc.bg, border:`1px solid ${pc.fg}30` }}>
+      <div>
+        <p className="font-bold text-sm flex items-center gap-1.5" style={{ color:pc.txt }}><Home size={15} style={{ color:pc.fg }}/>{isRtl ? 'موقع المنزل' : 'Home Location'}</p>
+        <p className="text-xs mt-0.5" style={{ color:pc.sub }}>
+          {isRtl ? 'يظهر على خريطة تتبع السائق، ويساعد فريقنا في الوصول إليك عند استلام السيارة وتسليمها.' : 'Shown on the driver-tracking map and helps our team reach you for pickup and delivery.'}
+        </p>
+      </div>
+      {(editing || saved) && apiKey && isLoaded && (
+        <div className="relative rounded-xl overflow-hidden" style={{ height: editing ? 260 : 150 }}>
+          <GoogleMap mapContainerStyle={{ width:'100%', height:'100%' }} center={editing ? center : saved} zoom={editing ? 16 : 15}
+            onLoad={m => { mapRef.current = m; }}
+            options={{ disableDefaultUI: true, zoomControl: editing, gestureHandling: editing ? 'greedy' : 'none', clickableIcons: false }}/>
+          <div className="pointer-events-none absolute left-1/2 top-1/2" style={{ transform:'translate(-50%,-100%)' }}>
+            <div style={{ width:36, height:36, borderRadius:'50% 50% 50% 0', transform:'rotate(-45deg)', background:'#722F37', border:'3px solid #fff', boxShadow:'0 6px 12px rgba(0,0,0,0.35)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+              <span style={{ transform:'rotate(45deg)', fontSize:15 }}>🏠</span>
+            </div>
+          </div>
+          {editing && (
+            <span className="absolute top-2 left-1/2 -translate-x-1/2 text-[11px] font-bold px-2.5 py-1 rounded-lg whitespace-nowrap" style={{ background:'rgba(255,255,255,0.94)', color:'#374151' }}>
+              {isRtl ? 'حرّك الخريطة حتى يكون الدبوس فوق منزلك' : 'Move the map so the pin is on your home'}
+            </span>
+          )}
+        </div>
+      )}
+      {!saved && !editing && (
+        <p className="text-sm font-semibold" style={{ color:pc.sub }}>{isRtl ? 'لم تُضف موقع منزلك بعد.' : "You haven't added your home location yet."}</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {editing ? (
+          <>
+            <button onClick={save} disabled={busy} className="flex-1 py-2.5 rounded-xl text-sm font-black disabled:opacity-50" style={{ background:C.gold, color:C.btnTxt }}>
+              {busy ? <Loader2 size={14} className="animate-spin mx-auto"/> : (isRtl ? 'حفظ الموقع' : 'Save location')}
+            </button>
+            <button onClick={useMyLocation} disabled={busy} className="flex-1 py-2.5 rounded-xl text-sm font-bold border disabled:opacity-50" style={{ borderColor:pc.fg, color:pc.txt }}>
+              <MapPin size={13} className="inline -mt-0.5"/> {isRtl ? 'موقعي الحالي' : 'My current location'}
+            </button>
+            <button onClick={() => { setEditing(false); setMsg(''); }} className="px-3 py-2.5 rounded-xl text-sm font-bold" style={{ color:pc.sub }}>{isRtl ? 'إلغاء' : 'Cancel'}</button>
+          </>
+        ) : (
+          <>
+            <button onClick={saved ? startEdit : useMyLocation} disabled={busy} className="flex-1 py-2.5 rounded-xl text-sm font-black disabled:opacity-50" style={{ background:C.gold, color:C.btnTxt }}>
+              {saved ? (isRtl ? 'تعديل الموقع' : 'Edit location') : (isRtl ? 'إضافة موقع المنزل' : 'Add home location')}
+            </button>
+            {saved && (
+              <button onClick={remove} disabled={busy} className="px-4 py-2.5 rounded-xl text-sm font-bold border disabled:opacity-50" style={{ borderColor:`${pc.fg}60`, color:pc.sub }}>
+                {isRtl ? 'حذف' : 'Remove'}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {msg && <p className="text-xs font-semibold" style={{ color:pc.fg }}>{msg}</p>}
+    </div>
+  );
+}
+
 function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onProfileUpdated, carBrands, carCategories, brandCategories }) {
   const [cars, setCars]               = useState([]);
   const [history, setHistory]         = useState({});
@@ -10261,6 +10744,8 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
         </button>
       </div>
       ); })()}
+
+      <HomeLocationCard isRtl={isRtl} user={user} profile={profile} onSaved={onProfileUpdated}/>
 
       {/* Referral program */}
       {(() => { const pc = CARD_BG_CYCLE[1]; return (
