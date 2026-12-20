@@ -10261,9 +10261,12 @@ function HomeLocationCard({ isRtl, user, profile, onSaved }) {
     if (!navigator.geolocation) { setMsg(isRtl ? 'المتصفح لا يدعم تحديد الموقع.' : 'Your browser does not support location.'); return; }
     setBusy(true); setMsg('');
     navigator.geolocation.getCurrentPosition(
-      pos => { const c = { lat: pos.coords.latitude, lng: pos.coords.longitude }; setCenter(c); mapRef.current?.panTo(c); mapRef.current?.setZoom(17); setEditing(true); setBusy(false); },
+      pos => {
+        const c = { lat: pos.coords.latitude, lng: pos.coords.longitude }; setCenter(c); mapRef.current?.panTo(c); mapRef.current?.setZoom(17); setEditing(true); setBusy(false);
+        if ((pos.coords.accuracy ?? 0) > 300) setMsg(isRtl ? 'الموقع الذي أعطاه جهازك تقريبي فقط. فعّل «الموقع الدقيق» أو حرّك الخريطة يدويًا حتى يكون الدبوس فوق منزلك.' : 'Your device only gave an approximate location. Turn on precise location or move the map manually.');
+      },
       () => { setBusy(false); setMsg(isRtl ? 'تعذّر تحديد موقعك. اسمح للمتصفح بالوصول إلى الموقع أو حرّك الخريطة يدويًا.' : 'Could not get your location. Allow location access or move the map manually.'); setEditing(true); },
-      { enableHighAccuracy: true, timeout: 12000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
   const save = async () => {
