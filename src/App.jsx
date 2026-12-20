@@ -3607,8 +3607,179 @@ const sortPartItems = (items, lang = 'ar') => {
   return [...(items || [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b), lang === 'ar' ? 'ar' : 'en', { sensitivity: 'base', numeric: true }));
 };
 
+// ── Parts request details redesign (same 3D section-card language as the
+// service order page) ────────────────────────────────────────────────────
+// One 9-step strip covering the whole parts journey: review → quote →
+// approval → payment → the four shipping stages → delivered.
+function partsJourney(po, isApproved, approvedAt) {
+  const pr = partsProgress(po);
+  const linked = !!po.source_job_card_id;
+  const steps = [
+    { label: 'قيد المراجعة', en: 'Under review', at: po.created_at },
+    { label: 'عرض السعر جاهز', en: 'Quote ready', at: po.priced_at },
+    { label: 'الموافقة والتوقيع', en: 'Approved & signed', at: approvedAt },
+    { label: 'الدفع', en: 'Payment', at: [...(po.part_order_payments || [])].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0]?.created_at },
+    { label: 'تم الطلب', en: 'Ordered' },
+    { label: 'في الطريق', en: 'On the way' },
+    { label: linked ? 'وصلت إلى الورشة' : 'وصلت إلى سندك', en: linked ? 'At the workshop' : 'At SNDK' },
+    { label: linked ? 'جاهزة للتركيب' : 'جاهزة للاستلام', en: linked ? 'Ready to fit' : 'Ready for pickup' },
+    { label: 'تم التسليم', en: 'Delivered', at: po.delivered_at },
+  ];
+  let cur;
+  if (po.status === 'delivered') cur = 9; // everything done
+  else if (pr) cur = 4 + Math.min(pr.step, 3);
+  else if (['paid', 'sourcing', 'ready'].includes(po.status) || po.payment_status === 'paid') cur = 4;
+  else if (isApproved) cur = 3;
+  else if (po.status === 'priced' || po.status === 'awaiting_payment') cur = 1;
+  else cur = 0;
+  if (pr && cur >= 4 && cur <= 7 && pr.lastUpdate) steps[cur].at = pr.lastUpdate.toISOString();
+  return { steps, cur, pr };
+}
+
+// The latest shipping note under the parts strip: "in customs" / staff's
+// own custom step text + how long ago, with the full shipment timeline
+// behind a toggle. (The strip itself already shows the four stages.)
+function PartsTrackingNote({ pr, isRtl }) {
+  const [open, setOpen] = useState(false);
+  const caption = pr.step === 4 ? (isRtl ? 'تم تسليم القطع ✓' : 'Parts delivered ✓')
+    : pr.stage === 'customs' ? (isRtl ? '📦 الشحنة في الجمرك حاليًا' : '📦 The shipment is in customs')
+    : (pr.stage === 'shipped' && pr.customSteps.length) ? `📦 ${pr.customSteps[pr.customSteps.length - 1].text}`
+    : null;
+  return (
+    <div>
+      {caption && <p className="text-[13px] font-extrabold" style={{ color:'#92400e' }} dir="auto">{caption}</p>}
+      {pr.lastUpdate && <p className="text-[11.5px] mt-0.5" style={{ color:'#a16207' }}>{isRtl ? 'آخر تحديث: ' : 'Last update: '}{relTimeAr(pr.lastUpdate, isRtl)}</p>}
+      {pr.src?.tracking_stage && (
+        <>
+          <button type="button" onClick={() => setOpen(v => !v)} className="text-xs font-bold underline mt-1.5" style={{ color:'#b45309', background:'none', border:0, boxShadow:'none' }}>
+            {open ? (isRtl ? 'إخفاء تفاصيل الشحنة' : 'Hide shipment details') : (isRtl ? 'عرض تفاصيل الشحنة' : 'Show shipment details')}
+          </button>
+          {open && (
+            <div className="pt-2">
+              <TrackingTimeline stage={pr.src.tracking_stage} isRtl={isRtl} customSteps={pr.src.custom_tracking_steps}/>
+              {pr.src.tracking_number && <p className="text-xs font-mono mt-1" style={{ color:'#a16207' }}>{isRtl ? 'رقم الشحنة' : 'Shipment No.'}: {pr.src.tracking_number}</p>}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function PartsJourneyStrip({ steps, cur, isRtl }) {
+  const curRef = useRef(null);
+  useEffect(() => {
+    const el = curRef.current; const box = el?.parentElement?.parentElement;
+    if (!el || !box) return;
+    box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'auto' });
+  }, [cur]);
+  const fmt = iso => iso ? new Date(iso).toLocaleDateString(isRtl ? 'ar-QA' : 'en-QA', { day:'numeric', month:'numeric', timeZone:'Asia/Qatar' }) : '';
+  return (
+    <div>
+      <div className="overflow-x-auto -mx-3.5 px-3.5 pb-1" style={{ scrollbarWidth:'none', WebkitMaskImage:'linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)' }}>
+        <div className="flex items-start" style={{ width:'max-content', padding:'6px 4px 2px' }}>
+          {steps.map((st, idx) => {
+            const done = idx < cur, isCur = idx === cur;
+            return (
+              <React.Fragment key={idx}>
+                <div ref={isCur || (cur === 9 && idx === 8) ? curRef : null} className="text-center flex-shrink-0" style={{ width:78 }}>
+                  <span className="flex items-center justify-center mx-auto rounded-full font-black"
+                    style={{
+                      width: isCur ? 34 : 28, height: isCur ? 34 : 28, marginTop: isCur ? -3 : 0, marginBottom:5, fontSize:12,
+                      background: done ? 'linear-gradient(180deg,#34d399,#15803d)' : isCur ? 'linear-gradient(180deg,#f0d270,#c9a02c)' : 'linear-gradient(180deg,#f3f4f6,#d1d5db)',
+                      color: done ? '#fff' : isCur ? '#3b2a00' : '#6b7280',
+                      boxShadow: isCur ? '0 0 0 6px rgba(212,175,55,0.2), 0 3px 0 #9c7a18, 0 10px 16px rgba(201,160,44,0.55)' : '0 3px 0 rgba(0,0,0,0.15), 0 5px 8px rgba(0,0,0,0.15), inset 0 1px 0 #fff',
+                    }}>
+                    {done ? <Check size={13}/> : idx + 1}
+                  </span>
+                  <p className="leading-snug px-0.5" style={{ fontSize:10.5, color: isCur ? '#92400e' : done ? '#166534' : '#6b7280', fontWeight: isCur ? 900 : done ? 700 : 500 }}>{isRtl ? st.label : st.en}</p>
+                  {(done || isCur) && st.at && <p className="mt-0.5" style={{ fontSize:9.5, color:'#9ca3af' }}>{fmt(st.at)}</p>}
+                </div>
+                {idx < steps.length - 1 && (
+                  <span className="flex-shrink-0 rounded-full" style={{ width:20, height:5, margin:'12px -10px 0', position:'relative', zIndex:0,
+                    background: done ? 'linear-gradient(90deg,#34d399,#15803d)' : '#e5e7eb', boxShadow:'inset 0 1px 2px rgba(0,0,0,0.2)' }}/>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+      <p className="text-center mt-1" style={{ fontSize:11, color:'#9ca3af' }}>
+        {cur >= 9
+          ? (isRtl ? 'اكتملت جميع المراحل ✓' : 'All stages complete ✓')
+          : (isRtl ? `المرحلة ${cur + 1} من ${steps.length} · اسحب لرؤية باقي المراحل` : `Stage ${cur + 1} of ${steps.length} · swipe to see all stages`)}
+      </p>
+    </div>
+  );
+}
+
+// Full-screen photo viewer for every part photo on the request: swipe (or
+// arrows / keyboard) between all of them, "photo 2 of 5 · part name",
+// download. Pinch-zoom is the browser's own on phones.
+function PhotoGalleryViewer({ photos, index, isRtl, onClose }) {
+  const [i, setI] = useState(index);
+  const touch = useRef(null);
+  const n = photos.length;
+  const go = d => setI(v => (v + d + n) % n);
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowRight') go(isRtl ? -1 : 1);
+      if (e.key === 'ArrowLeft') go(isRtl ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [n, isRtl]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ph = photos[i];
+  if (!ph) return null;
+  const ext = /\.([a-zA-Z0-9]{2,5})(\?|$)/.exec(ph.url || '')?.[1] || 'jpg';
+  const btn = { background:'rgba(255,255,255,0.15)', color:'#fff' };
+  return (
+    <div className="fixed inset-0 z-[130] flex flex-col" style={{ background:'rgba(0,0,0,0.95)' }} onClick={onClose}>
+      <div className="flex items-center justify-between gap-2 p-3" onClick={e => e.stopPropagation()}>
+        <p className="text-white font-bold text-sm" dir="auto">
+          {isRtl ? `صورة ${i + 1} من ${n}` : `Photo ${i + 1} of ${n}`}{ph.name ? ` · ${ph.name}` : ''}
+        </p>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <button onClick={() => downloadMedia(ph.url, `${ph.name || 'part'}-${i + 1}.${ext}`)} className="w-9 h-9 rounded-full flex items-center justify-center" style={btn} title={isRtl ? 'تحميل' : 'Download'}>
+            <Download size={16}/>
+          </button>
+          <button onClick={onClose} className="w-9 h-9 rounded-full flex items-center justify-center" style={btn}><X size={18}/></button>
+        </div>
+      </div>
+      <div className="flex-1 flex items-center justify-center relative px-2 min-h-0 overflow-hidden"
+        onTouchStart={e => { touch.current = e.touches[0].clientX; }}
+        onTouchEnd={e => {
+          if (touch.current == null) return;
+          const dx = e.changedTouches[0].clientX - touch.current; touch.current = null;
+          if (Math.abs(dx) > 45) go(dx < 0 ? (isRtl ? -1 : 1) : (isRtl ? 1 : -1));
+        }}>
+        <img src={ph.url} alt="" className="absolute inset-0 w-full h-full object-contain select-none p-2" onClick={e => e.stopPropagation()}/>
+        {n > 1 && (
+          <>
+            <button onClick={e => { e.stopPropagation(); go(-1); }} className="absolute z-10 w-10 h-10 rounded-full flex items-center justify-center" style={{ ...btn, position:'absolute', top:'50%', marginTop:-20, ...(isRtl ? { right:10 } : { left:10 }) }}>
+              {isRtl ? <ChevronRight size={22}/> : <ChevronLeft size={22}/>}
+            </button>
+            <button onClick={e => { e.stopPropagation(); go(1); }} className="absolute z-10 w-10 h-10 rounded-full flex items-center justify-center" style={{ ...btn, position:'absolute', top:'50%', marginTop:-20, ...(isRtl ? { left:10 } : { right:10 }) }}>
+              {isRtl ? <ChevronLeft size={22}/> : <ChevronRight size={22}/>}
+            </button>
+          </>
+        )}
+      </div>
+      {n > 1 && (
+        <div className="flex gap-2 overflow-x-auto p-3 justify-center" onClick={e => e.stopPropagation()}>
+          {photos.map((p, k) => (
+            <img key={k} src={p.url} alt="" onClick={() => setI(k)} className="w-12 h-12 rounded-lg object-cover flex-shrink-0 cursor-pointer"
+              style={{ opacity: k === i ? 1 : 0.45, outline: k === i ? '2px solid #D4AF37' : 'none' }}/>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands = [], carCategories = [], onClose, onPay }) {
-  const [zoomImage, setZoomImage] = useState(null);
+  const [galleryAt, setGalleryAt] = useState(null);
   const [sigOpen, setSigOpen] = useState(false);
   // Local override so the "sign to approve" step reflects instantly without
   // waiting for the parent list to refetch — merged over `po` below.
@@ -3677,230 +3848,305 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
     ? (isRtl ? `${items.length} قطع غيار` : `${items.length} spare parts`)
     : (items[0]?.part_snapshot?.name?.[lang] || items[0]?.part_snapshot?.name?.ar || '—');
 
+  const partName = it => it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar || '';
+  const photosOf = it => it.admin_image_urls?.length ? it.admin_image_urls : (it.part_snapshot?.image_url ? [it.part_snapshot.image_url] : []);
+  const allPhotos = [...items, ...unavailableItems].flatMap(it => photosOf(it).map(url => ({ url, name: partName(it) })));
+  const openPhoto = url => { const k = allPhotos.findIndex(p => p.url === url); setGalleryAt(k < 0 ? 0 : k); };
+  const journey = partsJourney(po, isApproved, localApproval.customer_approved_at);
+  const closed = ['cancelled', 'declined'].includes(po.status);
+  const car = po.car_snapshot || {};
+  const carLabel = [carTypeLabel(car, carBrands, lang), carCategoryLabel(car, carCategories, lang), car.production_year].filter(Boolean).join(' ');
+  const payments = [...(po.part_order_payments || [])].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const methodLabel = m => ({ instant_transfer: isRtl ? 'تحويل فوري' : 'Instant transfer', cash_on_pickup: isRtl ? 'نقدًا عند الاستلام' : 'Cash on pickup',
+    skipcash: isRtl ? 'بطاقة' : 'Card', paypal: 'PayPal', wallet: isRtl ? 'المحفظة' : 'Wallet' }[m] || (isRtl ? 'دفعة' : 'Payment'));
+  const qar = isRtl ? 'ر.ق' : 'QAR';
+  const fmtD = iso => iso ? new Date(iso).toLocaleDateString(isRtl ? 'ar-QA' : 'en-GB', { day:'numeric', month:'long', timeZone:'Asia/Qatar' }) : '';
+  const nextAction = closed ? null
+    : needsApproval ? { msg: isRtl ? 'راجع عرض السعر ووافق على القطع' : 'Review the quote and approve the parts', btn: isRtl ? 'مراجعة العرض والتوقيع' : 'Review & sign', tone:'red', target:'po-quote' }
+    : canPay ? { msg: isRtl ? `ادفع المبلغ المتبقي: ${amountDue.toFixed(3)} ${qar}` : `Pay the remaining ${amountDue.toFixed(3)} ${qar}`, btn: isRtl ? 'اختر طريقة الدفع' : 'Choose payment method', tone:'green', action: () => onPay(amountDue) }
+    : null;
+  const jump = id => document.getElementById(id)?.scrollIntoView({ behavior:'smooth', block:'start' });
+  let sec = 0;
+  const hasQuote = items.length > 0 || unavailableItems.length > 0;
+  const showBilling = totalQuoted > 0 || paidSoFar > 0;
+  const showDocs = (isApproved ? totalQuoted > 0.01 : items.reduce((s,i)=>s+lineTotal(i),0) > 0.01) || po.invoice_url || po.receipt_url;
+  const statusPill = { label: st.label };
+
+  const partCard = (it, compact) => {
+    const photos = photosOf(it);
+    const description = it.admin_description?.[lang] || it.admin_description?.ar;
+    const compatibleCars = it.compatible_cars?.[lang] || it.compatible_cars?.ar;
+    const availabilityEta = it.availability_eta?.[lang] || it.availability_eta?.ar;
+    const decision = localDecisions[it.id];
+    const deciding = !isApproved && ['priced','awaiting_payment'].includes(po.status) && Number(it.quoted_sell_price) > 0;
+    return (
+      <div key={it.id} className="rounded-2xl p-3" style={{ background:'#faf8f5', border:'1px solid #eee3d3', boxShadow:'0 4px 0 #ebe2d4' }}>
+        <div className="flex gap-3">
+          {photos.length > 0 && (
+            <button type="button" onClick={() => openPhoto(photos[0])} className="relative flex-shrink-0 rounded-xl overflow-hidden active:scale-95 transition-transform"
+              style={{ width: compact ? 56 : 80, height: compact ? 56 : 80, boxShadow:'0 3px 0 #d6cbb8, 0 6px 12px rgba(0,0,0,0.15)' }}>
+              <img src={photos[0]} alt="" className="w-full h-full object-cover"/>
+              {photos.length > 1 && <span className="absolute bottom-1 font-black text-white rounded-md px-1" style={{ insetInlineEnd:4, fontSize:10, background:'rgba(0,0,0,0.65)' }}>📷 {photos.length}</span>}
+            </button>
+          )}
+          <div className="flex-1 min-w-0">
+            <p className="font-black text-[14.5px]" style={{ color:'#1f2937' }}>
+              {partName(it)}{Number(it.quantity||1) > 1 && <span style={{ color:'#9ca3af', fontWeight:600 }}> × {it.quantity}</span>}
+            </p>
+            {Number(it.quoted_sell_price) > 0 && <p className="font-black mt-0.5" style={{ color:'#a16207', fontSize: compact ? 13.5 : 15 }}>{lineTotal(it).toFixed(3)} {qar}</p>}
+            {!compact && (it.part_number || it.source_country) && (
+              <p className="text-[11.5px] mt-1" style={{ color:'#6b7280' }}>
+                {it.part_number && <span>{isRtl?'رقم القطعة':'Part No.'}: <span className="font-mono" dir="ltr">{it.part_number}</span></span>}
+                {it.part_number && it.source_country && ' · '}
+                {it.source_country && <span>{isRtl?'المنشأ':'Origin'}: {isRtl ? it.source_country : (it.source_country_en || it.source_country)}</span>}
+              </p>
+            )}
+            {!compact && (compatibleCars || availabilityEta) && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {compatibleCars && <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full" style={{ background:'#f3f4f6', color:'#4b5563' }}>🚗 {isRtl?'تركّب على':'Fits'}: {compatibleCars}</span>}
+                {availabilityEta && <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full" style={{ background:'#f3f4f6', color:'#4b5563' }}>⏱ {availabilityEta}</span>}
+              </div>
+            )}
+            {isApproved && <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold" style={{ background:'rgba(34,197,94,0.13)', color:'#16a34a' }}>{isRtl?'✓ موافَق عليها':'✓ Approved'}</span>}
+          </div>
+        </div>
+        {!compact && description && <p className="text-[13px] leading-relaxed mt-2" style={{ color:'#6b7280' }}>{description}</p>}
+        {!compact && photos.length > 1 && (
+          <div className="flex gap-2 overflow-x-auto mt-2 pb-1">
+            {photos.map(url => (
+              <img key={url} src={url} alt="" onClick={() => openPhoto(url)} className="h-16 w-16 rounded-lg object-cover flex-shrink-0 cursor-zoom-in active:opacity-80"/>
+            ))}
+          </div>
+        )}
+        {deciding && (
+          <div className="flex gap-2 mt-2.5">
+            <button onClick={()=>setItemDecision(it.id,'approved')} className="flex-1 py-2.5 rounded-xl text-sm font-black active:scale-95 transition-all"
+              style={decision==='approved' ? ORDER_BTN_3D('#34d399','#15803d','#166534') : { background:'#fff', color:'#16a34a', border:'2px solid rgba(34,197,94,0.4)' }}>
+              {isRtl?'✓ موافق':'✓ Approve'}
+            </button>
+            <button onClick={()=>setItemDecision(it.id,'rejected')} className="flex-1 py-2.5 rounded-xl text-sm font-black active:scale-95 transition-all"
+              style={decision==='rejected' ? ORDER_BTN_3D('#f87171','#dc2626','#991b1b') : { background:'#fff', color:'#ef4444', border:'2px solid rgba(239,68,68,0.4)' }}>
+              {isRtl?'✗ غير موافق':'✗ Not Approved'}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
-    <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto" onClick={e=>e.stopPropagation()}
-        style={{ background:C.card }}>
-        <div className="p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="font-black text-lg" style={{ color:C.cardText }}>{title}</h3>
-              <p className="text-xs mt-1 font-mono" style={{ color:C.cardMuted }}>{po.request_number}</p>
+    <div className="fixed inset-0 bg-black/80 z-[115] flex items-center justify-center p-0 sm:p-4" onClick={onClose}>
+      <div className="w-full max-w-lg h-full sm:h-auto sm:max-h-[90vh] overflow-y-auto sm:rounded-3xl" onClick={e=>e.stopPropagation()}
+        style={{ background:'#f4efe8' }}>
+        <div className="sticky top-0 z-10">
+          <div className="px-4 pt-4 pb-3.5 text-white" style={{ background:'linear-gradient(160deg,#8f3b46,#5e232b)' }}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-black text-[17px] leading-snug">{title}{carLabel ? ` · ${carLabel}` : ''}</p>
+                <p className="text-xs mt-1 opacity-80"><span className="font-mono">{po.request_number}</span>{po.created_at ? ` · ${fmtD(po.created_at)}` : ''}</p>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <span className="text-xs font-extrabold px-2.5 py-1 rounded-full whitespace-nowrap" style={{ background:'linear-gradient(#f0d270,#c9a02c)', color:'#3b2a00', boxShadow:'0 3px 0 #9c7a18' }}>{statusPill.label}</span>
+                <button onClick={onClose} className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background:'rgba(255,255,255,0.15)' }}><X size={18}/></button>
+              </div>
             </div>
-            <button onClick={onClose} className="p-1.5 rounded-lg flex-shrink-0" style={{ color:C.cardMuted }}><X size={18}/></button>
           </div>
+          <div className="flex gap-1.5 px-3 py-2.5 bg-white overflow-x-auto" style={{ borderBottom:'1px solid #eee', scrollbarWidth:'none' }}>
+            {[['po-status', isRtl?'الحالة':'Status', true], ['po-quote', isRtl?'عرض السعر':'Quote', hasQuote], ['po-photos', isRtl?'الصور':'Photos', allPhotos.length > 0],
+              ['po-billing', isRtl?'الحساب':'Billing', showBilling], ['po-docs', isRtl?'المستندات':'Documents', !!showDocs], ['po-details', isRtl?'التفاصيل':'Details', true]]
+              .filter(j => j[2]).map(([id, label]) => (
+                <button key={id} onClick={() => jump(id)} className="flex-1 whitespace-nowrap text-xs font-bold px-3 py-1.5 rounded-full active:scale-95"
+                  style={{ background:'#f3f4f6', color:'#374151', boxShadow:'0 2px 0 #d1d5db' }}>{label}</button>
+              ))}
+          </div>
+        </div>
 
-          <span className="inline-block px-2.5 py-1 rounded-full text-sm font-bold" style={{ background:st.bg, color:st.text }}>{st.label}</span>
-
-          {partsProgress(po) && (
-            <div className="rounded-xl p-4" style={{ background:C.input, border:`1px solid ${C.gold}35` }}>
-              <p className="text-xs font-bold mb-3" style={{ color:C.muted }}>{isRtl ? 'تتبع الطلب' : 'Order tracking'}</p>
-              <PartsProgressBar po={po} isRtl={isRtl} accent={C.gold} text={C.text} muted={C.muted} showDetails/>
+        <div className="p-3 space-y-3.5" style={{ color:'#1f2937' }}>
+          {nextAction && (
+            <div className="rounded-2xl p-3.5" style={nextAction.tone === 'red'
+              ? { background:'linear-gradient(#fff5f5,#fde4e4)', border:'2px solid #ef4444', boxShadow:'0 10px 18px rgba(185,28,28,0.15)' }
+              : { background:'linear-gradient(#f0fdf4,#dcfce7)', border:'2px solid #16a34a', boxShadow:'0 10px 18px rgba(21,128,61,0.15)' }}>
+              <p className="text-xs font-black" style={{ color: nextAction.tone === 'red' ? '#b91c1c' : '#15803d' }}>{isRtl ? '⚡ المطلوب منك الآن' : '⚡ What you need to do now'}</p>
+              <p className="text-[15px] font-black mt-1 mb-2.5">{nextAction.msg}</p>
+              <button onClick={() => nextAction.action ? nextAction.action() : jump(nextAction.target)} className="w-full py-3 rounded-xl text-sm font-black active:translate-y-0.5 transition-transform"
+                style={nextAction.tone === 'red' ? ORDER_BTN_3D('#f87171','#dc2626','#991b1b') : ORDER_BTN_3D('#34d399','#15803d','#166534')}>{nextAction.btn}</button>
             </div>
           )}
 
-          {validUntil && (
-            <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={validDaysLeft < 2
-              ? { background:'rgba(234,179,8,0.15)', color:'#b45309', border:'1px solid rgba(234,179,8,0.4)' }
-              : { background:C.input, color:C.text, border:`1px solid ${C.gold}35` }}>
-              {validDaysLeft <= 0
-                ? (isRtl ? 'انتهت صلاحية هذا العرض، وسيتم تحديث الأسعار قريبًا.' : 'This quote has expired; prices will be updated shortly.')
-                : (isRtl ? `⏳ هذا العرض ساري حتى ${fmtValid(validUntil)}` : `⏳ This quote is valid until ${fmtValid(validUntil)}`)}
-            </div>
-          )}
-          {!isApproved && ['pending','reviewing'].includes(po.status) && po.quote_expired_at && (
-            <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={{ background:'rgba(59,130,246,0.12)', color:'#2563eb', border:'1px solid rgba(59,130,246,0.3)' }}>
-              {isRtl ? 'انتهت صلاحية عرض السعر السابق، ويعمل فريقنا على تحديث الأسعار. سنُعلمك فور إرسال العرض الجديد.' : 'The previous quote expired and our team is updating the prices. We will notify you as soon as the new quote is ready.'}
-            </div>
-          )}
+          <OrderSection id="po-status" num={++sec} title={isRtl ? 'حالة الطلب' : 'Request status'}>
+            {closed ? (
+              <div className="rounded-xl px-3 py-2.5 text-sm font-bold" style={{ background:st.bg, color:st.text }}>{st.label}</div>
+            ) : (
+              <>
+                <PartsJourneyStrip steps={journey.steps} cur={journey.cur} isRtl={isRtl}/>
+                {journey.pr && journey.cur >= 4 && journey.cur <= 8 && (
+                  <div className="mt-2.5 rounded-xl px-3 py-2.5" style={{ background:'#fffbeb', border:'1px solid #fde68a' }}>
+                    <PartsTrackingNote pr={journey.pr} isRtl={isRtl}/>
+                  </div>
+                )}
+                {po.payment_status === 'pending' && (
+                  <p className="text-[12.5px] font-bold mt-2.5 rounded-xl px-3 py-2" style={{ background:'#fffbeb', color:'#b45309' }}>{isRtl ? '⏳ بانتظار تأكيد الدفع من فريقنا' : '⏳ Awaiting payment confirmation from our team'}</p>
+                )}
+              </>
+            )}
+          </OrderSection>
 
-          <div className="space-y-4">
-            {approvedItems.map(it => {
-              const photos = it.admin_image_urls?.length ? it.admin_image_urls : (it.part_snapshot?.image_url ? [it.part_snapshot.image_url] : []);
-              const description = it.admin_description?.[lang] || it.admin_description?.ar;
-              const compatibleCars = it.compatible_cars?.[lang] || it.compatible_cars?.ar;
-              const availabilityEta = it.availability_eta?.[lang] || it.availability_eta?.ar;
-              const decision = localDecisions[it.id];
-              return (
-                <div key={it.id} className="rounded-xl p-4 space-y-2.5 shadow-sm" style={{ background:C.input, border:`1px solid ${C.gold}35` }}>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-bold text-base" style={{ color:C.text }}>
-                      {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}
-                      {Number(it.quantity||1) > 1 && <span style={{ color:C.muted }}> × {it.quantity}</span>}
+          {hasQuote && (
+            <OrderSection id="po-quote" num={++sec} title={isRtl ? 'عرض السعر' : 'Price quote'}
+              right={isApproved ? (isRtl ? '✓ تم التوقيع' : '✓ Signed') : unavailableItems.length ? (isRtl ? `${items.length} متاحة · ${unavailableItems.length} غير متاحة` : `${items.length} available · ${unavailableItems.length} unavailable`) : null}>
+              <div className="space-y-2.5">
+                {validUntil && (
+                  <div className="rounded-xl px-3 py-2.5 text-[13px] font-extrabold" style={validDaysLeft < 2
+                    ? { background:'linear-gradient(#fef2f2,#fee2e2)', color:'#b91c1c', border:'1px solid #fca5a5' }
+                    : { background:'linear-gradient(#fffbeb,#fef3c7)', color:'#b45309', border:'1px solid #fcd34d' }}>
+                    {validDaysLeft <= 0
+                      ? (isRtl ? 'انتهت صلاحية هذا العرض، وسيتم تحديث الأسعار قريبًا.' : 'This quote has expired; prices will be updated shortly.')
+                      : (isRtl ? `⏳ هذا العرض ساري حتى ${fmtValid(validUntil)}` : `⏳ This quote is valid until ${fmtValid(validUntil)}`)}
+                  </div>
+                )}
+                {!isApproved && ['pending','reviewing'].includes(po.status) && po.quote_expired_at && (
+                  <div className="rounded-xl px-3 py-2.5 text-[13px] font-bold" style={{ background:'rgba(59,130,246,0.1)', color:'#2563eb', border:'1px solid rgba(59,130,246,0.3)' }}>
+                    {isRtl ? 'انتهت صلاحية عرض السعر السابق، ويعمل فريقنا على تحديث الأسعار. سنُعلمك فور إرسال العرض الجديد.' : 'The previous quote expired and our team is updating the prices. We will notify you as soon as the new quote is ready.'}
+                  </div>
+                )}
+                {['pending','reviewing'].includes(po.status) && !po.quote_expired_at && (
+                  <p className="text-[12.5px] font-bold rounded-xl px-3 py-2.5" style={{ background:'#f3f4f6', color:'#6b7280' }}>{isRtl ? '🔎 يعمل فريقنا على تسعير القطع، وسنُعلمك فور جاهزية العرض.' : '🔎 Our team is pricing the parts — we will notify you once the quote is ready.'}</p>
+                )}
+                {approvedItems.map(it => partCard(it, isApproved))}
+                {unavailableItems.map(it => {
+                  const reason = it.unavailable_reason?.[lang] || it.unavailable_reason?.ar;
+                  return (
+                    <div key={it.id} className="rounded-2xl p-3" style={{ background:'#f8fafc', border:'1.5px dashed #cbd5e1' }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-extrabold text-[13.5px]" style={{ color:'#475569' }}>{partName(it)}{Number(it.quantity||1) > 1 && <span> × {it.quantity}</span>}</p>
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold flex-shrink-0" style={{ background:'#e2e8f0', color:'#64748b' }}>{isRtl ? 'غير متاحة حاليًا' : 'Currently unavailable'}</span>
+                      </div>
+                      {reason && <p className="text-[12px] mt-1" style={{ color:'#64748b' }}>{isRtl ? 'السبب: ' : 'Reason: '}{reason}</p>}
+                    </div>
+                  );
+                })}
+                {rejectedItems.length > 0 && (
+                  <div className="rounded-xl p-3" style={{ background:'rgba(239,68,68,0.07)', border:'1px solid rgba(239,68,68,0.25)' }}>
+                    <p className="text-xs font-bold mb-1" style={{ color:'#ef4444' }}>{isRtl?'القطع غير الموافق عليها':'Not approved'}</p>
+                    {rejectedItems.map(it => <p key={it.id} className="text-[13px]" style={{ color:'#ef4444' }}>— {partName(it)}</p>)}
+                  </div>
+                )}
+                {totalQuoted > 0 && (
+                  <div className="flex items-center justify-between pt-2.5" style={{ borderTop:'1px dashed #e5d9c4' }}>
+                    <span className="text-sm font-extrabold" style={{ color:'#6b7280' }}>{isRtl?'الإجمالي':'Total'}</span>
+                    <p className="text-xl font-black" style={{ color:'#a16207' }}>{totalQuoted.toFixed(3)} {qar}</p>
+                  </div>
+                )}
+                {needsApproval && (
+                  <div className="space-y-1.5">
+                    <button onClick={()=>allDecided && setSigOpen(true)} disabled={!allDecided}
+                      className="w-full py-3 rounded-xl text-sm font-black active:translate-y-0.5 transition-transform disabled:opacity-50"
+                      style={ORDER_BTN_3D('#93404b','#5e232b','#3d151b')}>
+                      {isRtl ? 'الموافقة والتوقيع على الطلب' : 'Approve & Sign the Request'}
+                    </button>
+                    {!allDecided && <p className="text-[11.5px] text-center font-semibold" style={{ color:'#9ca3af' }}>{isRtl ? 'حدد موافق أو غير موافق على كل قطعة أولاً' : 'Decide Approve or Not Approved on every item first'}</p>}
+                  </div>
+                )}
+                {isApproved && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-extrabold" style={{ color:'#16a34a' }}>
+                      ✍️ {isRtl ? 'وقّع' : 'Signed by'}{localApproval.approval_signed_by ? `: ${localApproval.approval_signed_by}` : ''}{localApproval.customer_approved_at ? ` · ${fmtD(localApproval.customer_approved_at)}` : ''}
                     </p>
-                    {Number(it.quoted_sell_price) > 0 && (
-                      <span className="font-black text-sm flex-shrink-0" style={{ color:C.gold }}>{(Number(it.quoted_sell_price)*Number(it.quantity||1)).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
-                    )}
+                    {localApproval.approval_signature_data && <img src={localApproval.approval_signature_data} alt="" className="h-8 rounded bg-white" style={{ border:'1px solid #eee' }}/>}
                   </div>
-                  {/* Only once staff have actually priced this item AND the
-                      request as a whole is ready for a decision (same gate
-                      needsApproval uses) — otherwise a still-unpriced
-                      request showed these as if there were already
-                      something to decide on. */}
-                  {(!isApproved && ['priced','awaiting_payment'].includes(po.status) && Number(it.quoted_sell_price) > 0) ? (
-                    <div className="flex gap-2">
-                      <button onClick={()=>setItemDecision(it.id,'approved')}
-                        className="flex-1 py-2.5 rounded-lg text-sm font-bold transition-all active:scale-95 border-2"
-                        style={decision==='approved'
-                          ? { background:'#16a34a', color:'#fff', borderColor:'#16a34a' }
-                          : { background:'rgba(34,197,94,0.12)', color:'#16a34a', borderColor:'rgba(34,197,94,0.4)' }}>
-                        {isRtl?'✓ موافق':'✓ Approve'}
-                      </button>
-                      <button onClick={()=>setItemDecision(it.id,'rejected')}
-                        className="flex-1 py-2.5 rounded-lg text-sm font-bold transition-all active:scale-95 border-2"
-                        style={decision==='rejected'
-                          ? { background:'#ef4444', color:'#fff', borderColor:'#ef4444' }
-                          : { background:'rgba(239,68,68,0.12)', color:'#ef4444', borderColor:'rgba(239,68,68,0.4)' }}>
-                        {isRtl?'✗ غير موافق':'✗ Not Approved'}
-                      </button>
-                    </div>
-                  ) : isApproved ? (
-                    <span className="inline-block px-2 py-0.5 rounded-full text-xs font-bold" style={{ background:'rgba(34,197,94,0.15)', color:'#16a34a' }}>
-                      {isRtl?'✓ موافَق عليها':'✓ Approved'}
-                    </span>
-                  ) : null}
-                  {it.part_number && (
-                    <p className="text-xs font-mono" style={{ color:C.muted }}>{isRtl?'رقم القطعة':'Part No.'}: {it.part_number}</p>
-                  )}
-                  {it.source_country && (
-                    <p className="text-xs" style={{ color:C.muted }}>{isRtl?'بلد المنشأ':'Country of Origin'}: {isRtl ? it.source_country : (it.source_country_en || it.source_country)}</p>
-                  )}
-                  {photos.length > 0 && (
-                    <div className="flex gap-2.5 overflow-x-auto">
-                      {photos.map(url => (
-                        <img key={url} src={url} alt="" onClick={()=>setZoomImage(url)}
-                          className="h-44 rounded-xl object-cover flex-shrink-0 cursor-zoom-in active:opacity-80 transition-opacity"/>
-                      ))}
-                    </div>
-                  )}
-                  {description && <p className="text-sm leading-relaxed" style={{ color:C.muted }}>{description}</p>}
-                  {compatibleCars && (
-                    <div className="pt-1" style={{ borderTop:`1px dashed ${C.gold}25` }}>
-                      <p className="text-xs font-bold mb-0.5" style={{ color:C.muted }}>{isRtl?'تركّب على':'Fits'}</p>
-                      <p className="text-sm" style={{ color:C.text }}>{compatibleCars}</p>
-                    </div>
-                  )}
-                  {availabilityEta && (
-                    <div>
-                      <p className="text-xs font-bold mb-0.5" style={{ color:C.muted }}>{isRtl?'مدة التوفير':'Availability'}</p>
-                      <p className="text-sm" style={{ color:C.text }}>{availabilityEta}</p>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {unavailableItems.length > 0 && (
-            <div className="space-y-2">
-              {unavailableItems.map(it => {
-                const reason = it.unavailable_reason?.[lang] || it.unavailable_reason?.ar;
-                return (
-                  <div key={it.id} className="rounded-xl p-4 space-y-1.5" style={{ background:C.input, border:`1px dashed ${C.muted}`, opacity:0.85 }}>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-bold text-base" style={{ color:C.text }}>
-                        {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}
-                        {Number(it.quantity||1) > 1 && <span style={{ color:C.muted }}> × {it.quantity}</span>}
-                      </p>
-                      <span className="px-2 py-0.5 rounded-full text-xs font-bold flex-shrink-0" style={{ background:'rgba(148,163,184,0.2)', color:C.muted }}>
-                        {isRtl ? 'غير متاحة حاليًا' : 'Currently unavailable'}
-                      </span>
-                    </div>
-                    {reason && <p className="text-sm" style={{ color:C.muted }}>{isRtl ? 'السبب: ' : 'Reason: '}{reason}</p>}
-                  </div>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            </OrderSection>
           )}
 
-          {rejectedItems.length > 0 && (
-            <div className="rounded-xl p-3" style={{ background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.25)' }}>
-              <p className="text-xs font-bold mb-1" style={{ color:'#ef4444' }}>{isRtl?'القطع المرفوضة':'Rejected Items'}</p>
-              {rejectedItems.map(it => (
-                <p key={it.id} className="text-sm" style={{ color:'#ef4444' }}>
-                  — {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}
-                </p>
+          {allPhotos.length > 0 && (
+            <OrderSection id="po-photos" num={++sec} title={isRtl ? 'صور القطع' : 'Part photos'} right={isRtl ? `${allPhotos.length} صورة` : `${allPhotos.length} photos`}>
+              <div className="grid grid-cols-3 gap-2">
+                {allPhotos.map((p, k) => (
+                  <button key={k} type="button" onClick={() => setGalleryAt(k)} className="relative rounded-xl overflow-hidden active:scale-95 transition-transform"
+                    style={{ aspectRatio:'1/1', background:'#111827', boxShadow:'0 4px 0 #111827, 0 12px 18px -6px rgba(0,0,0,0.45)' }}>
+                    <img src={p.url} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"/>
+                    <span className="absolute inset-0" style={{ background:'linear-gradient(180deg,rgba(0,0,0,0) 50%,rgba(0,0,0,0.75))' }}/>
+                    <span className="absolute bottom-1.5 font-extrabold text-white text-start truncate" style={{ insetInline:6, fontSize:10.5, textShadow:'0 1px 2px #000' }} dir="auto">{p.name}</span>
+                  </button>
+                ))}
+              </div>
+            </OrderSection>
+          )}
+
+          {showBilling && (
+            <OrderSection id="po-billing" num={++sec} title={isRtl ? 'الحساب والدفع' : 'Billing & payment'}>
+              <div className="space-y-1.5 text-[13.5px]">
+                <div className="flex justify-between"><span style={{ color:'#6b7280' }}>{isRtl?'الإجمالي':'Total'}</span><b className="font-black">{totalQuoted.toFixed(3)} {qar}</b></div>
+                <div className="flex justify-between"><span style={{ color:'#6b7280' }}>{isRtl?'المدفوع':'Paid'}</span><b className="font-black" style={{ color:'#16a34a' }}>{paidSoFar.toFixed(3)} {qar}</b></div>
+                <div className="flex justify-between pt-2" style={{ borderTop:'1px solid #eee' }}>
+                  <span className="font-black" style={{ color: amountDue > 0.01 ? '#b91c1c' : '#16a34a' }}>{isRtl?'المتبقي':'Remaining'}</span>
+                  <b className="font-black text-[17px]" style={{ color: amountDue > 0.01 ? '#b91c1c' : '#16a34a' }}>{amountDue.toFixed(3)} {qar}{amountDue <= 0.01 && totalQuoted > 0 ? ' ✓' : ''}</b>
+                </div>
+              </div>
+              {payments.length > 0 && (
+                <div className="space-y-1.5 mt-2.5">
+                  {payments.map(p => (
+                    <div key={p.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12.5px]" style={{ background:'#f9fafb' }}>
+                      <span>{Number(p.amount||0).toFixed(3)} {qar} · {methodLabel(p.method)}{p.created_at ? ` · ${fmtD(p.created_at)}` : ''}</span>
+                      {p.receipt_url && <a href={p.receipt_url} target="_blank" rel="noreferrer" className="font-extrabold underline flex-shrink-0" style={{ color:'#722F37' }}>{isRtl?'عرض الإيصال':'View receipt'}</a>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {canPay && (
+                <button onClick={()=>onPay(amountDue)} className="w-full mt-3 py-3 rounded-xl text-sm font-black active:translate-y-0.5 transition-transform"
+                  style={{ ...ORDER_BTN_3D('#f0d270','#c9a02c','#9c7a18'), color:'#3b2a00' }}>
+                  {isRtl ? 'اختر طريقة الدفع' : 'Choose Payment Method'}
+                </button>
+              )}
+            </OrderSection>
+          )}
+
+          {showDocs && (
+            <OrderSection id="po-docs" num={++sec} title={isRtl ? 'المستندات' : 'Documents'}>
+              <div className="flex gap-2">
+                {(isApproved ? totalQuoted > 0.01 : items.reduce((s,i)=>s+lineTotal(i),0) > 0.01) && (
+                  <button onClick={()=>openPartsQuotePDF({ ...po, part_order_items: items, item_decisions: localDecisions, customer_approved_at: localApproval.customer_approved_at, approval_signature_data: localApproval.approval_signature_data, approval_signed_by: localApproval.approval_signed_by }, profile, carBrands, carCategories)}
+                    className="flex-1 py-3 rounded-xl text-[12.5px] font-black active:translate-y-0.5 transition-transform" style={ORDER_BTN_3D('#93404b','#5e232b','#3d151b')}>
+                    {isRtl ? '🖨️ عرض السعر PDF' : '🖨️ Price quote PDF'}
+                  </button>
+                )}
+                {/* Staff-generated official document — a payment receipt until
+                    delivery, then a tax invoice (invoice_url supersedes). */}
+                {(po.invoice_url || po.receipt_url) && (
+                  <a href={po.invoice_url || po.receipt_url} target="_blank" rel="noreferrer"
+                    className="flex-1 text-center py-3 rounded-xl text-[12.5px] font-black bg-white" style={{ color:'#722F37', border:'2px solid #722F37', boxShadow:'0 4px 0 #e5d5d7' }}>
+                    {po.invoice_url ? (isRtl ? '🧾 الفاتورة الضريبية' : '🧾 Tax invoice') : (isRtl ? '🧾 إيصال الدفع' : '🧾 Payment receipt')}
+                  </a>
+                )}
+              </div>
+              {!po.invoice_url && (
+                <p className="text-[11px] text-center mt-2" style={{ color:'#9ca3af' }}>{isRtl ? 'تظهر الفاتورة الضريبية بعد تسليم القطع' : 'The tax invoice appears once the parts are delivered'}</p>
+              )}
+            </OrderSection>
+          )}
+
+          <OrderSection id="po-details" num={sec + 1} title={isRtl ? 'تفاصيل الطلب' : 'Request details'}>
+            <div className="text-[13px]">
+              {[
+                [isRtl?'السيارة':'Car', [carLabel, car.plate_number].filter(Boolean).join(' · ')],
+                [isRtl?'رقم الطلب':'Request No.', po.request_number],
+                [isRtl?'تاريخ الطلب':'Requested on', fmtD(po.created_at)],
+                [isRtl?'ملاحظاتك':'Your notes', po.customer_notes],
+              ].filter(r => r[1]).map(([k, v], idx) => (
+                <div key={k} className="flex justify-between gap-3 py-1.5" style={idx ? { borderTop:'1px solid #f3f4f6' } : null}>
+                  <span style={{ color:'#6b7280' }}>{k}</span><b className="font-bold text-end" dir="auto">{v}</b>
+                </div>
               ))}
             </div>
-          )}
-
-          {totalQuoted > 0 && (
-            <div className="flex items-center justify-between pt-2" style={{ borderTop:`1px dashed ${C.gold}30` }}>
-              <span className="text-sm font-bold" style={{ color:C.cardMuted }}>{isRtl?'الإجمالي':'Total'}</span>
-              <p className="text-2xl font-black" style={{ color:C.gold }}>{totalQuoted.toFixed(3)} {isRtl?'ر.ق':'QAR'}</p>
-            </div>
-          )}
-
-          {po.customer_notes && (
-            <div>
-              <p className="text-xs font-bold mb-1" style={{ color:C.cardMuted }}>{isRtl?'ملاحظاتك':'Your notes'}</p>
-              <p className="text-sm" style={{ color:C.cardText }}>{po.customer_notes}</p>
-            </div>
-          )}
-
-          {po.payment_status === 'pending' && (
-            <p className="text-sm font-semibold" style={{ color:'#eab308' }}>{isRtl ? 'بانتظار تأكيد الدفع من فريقنا' : 'Awaiting payment confirmation from our team'}</p>
-          )}
-
-          {isApproved && (
-            <div className="rounded-xl p-3" style={{ background:'rgba(34,197,94,0.1)', border:'1px solid rgba(34,197,94,0.3)' }}>
-              <p className="text-xs font-bold" style={{ color:'#22c55e' }}>
-                {isRtl ? '✓ تمت الموافقة على الطلب' : '✓ Request Approved'}
-                {localApproval.approval_signed_by && ` — ${localApproval.approval_signed_by}`}
-              </p>
-              {localApproval.approval_signature_data && (
-                <img src={localApproval.approval_signature_data} alt="" className="h-10 mt-1 rounded bg-white"/>
-              )}
-            </div>
-          )}
-
-          {(isApproved ? totalQuoted > 0.01 : items.reduce((s,i)=>s+lineTotal(i),0) > 0.01) && (
-            <button onClick={()=>openPartsQuotePDF({ ...po, part_order_items: items, item_decisions: localDecisions, customer_approved_at: localApproval.customer_approved_at, approval_signature_data: localApproval.approval_signature_data, approval_signed_by: localApproval.approval_signed_by }, profile, carBrands, carCategories)}
-              className="w-full py-3 rounded-xl text-sm font-black transition-all active:scale-95 border-2"
-              style={{ borderColor:'#722F37', color:'#722F37' }}>
-              {isRtl ? '🖨️ عرض عرض السعر PDF' : '🖨️ View Price Quote PDF'}
-            </button>
-          )}
-
-          {/* Staff-generated official document — stays a payment receipt
-              until the request is delivered, then switches to a tax invoice
-              (see sndk-admin's generatePartOrderDoc). invoice_url wins once
-              set since it supersedes the receipt. */}
-          {(po.invoice_url || po.receipt_url) && (
-            <a href={po.invoice_url || po.receipt_url} target="_blank" rel="noreferrer"
-              className="w-full block text-center py-3 rounded-xl text-sm font-black transition-all active:scale-95 border-2"
-              style={{ borderColor:'#722F37', color:'#722F37' }}>
-              {po.invoice_url ? (isRtl ? '🧾 عرض الفاتورة الضريبية' : '🧾 View Tax Invoice') : (isRtl ? '🧾 عرض إيصال الدفع' : '🧾 View Payment Receipt')}
-            </a>
-          )}
-
-          {needsApproval && (
-            <div className="space-y-1.5">
-              <button onClick={()=>allDecided && setSigOpen(true)} disabled={!allDecided}
-                className="w-full py-3 rounded-xl text-sm font-black transition-all active:scale-95 disabled:opacity-50"
-                style={{ background:'#722F37', color:'#fff' }}>
-                {isRtl ? 'الموافقة والتوقيع على الطلب' : 'Approve & Sign the Request'}
-              </button>
-              {!allDecided && (
-                <p className="text-xs text-center font-semibold" style={{ color:C.cardMuted }}>
-                  {isRtl ? 'حدد موافق أو غير موافق على كل قطعة أولاً' : 'Decide Approve or Not Approved on every item first'}
-                </p>
-              )}
-            </div>
-          )}
-
-          {canPay && (
-            <button onClick={()=>onPay(amountDue)}
-              className="w-full py-3 rounded-xl text-sm font-black transition-all active:scale-95"
-              style={{ background:C.gold, color:C.btnTxt }}>
-              {isRtl ? 'اختر طريقة الدفع' : 'Choose Payment Method'}
-            </button>
-          )}
+          </OrderSection>
         </div>
       </div>
     </div>
     {sigOpen && (
+      <div style={{ position:'relative', zIndex:120 }}>
       <SignatureModal
         isRtl={isRtl}
         theme="dark"
@@ -3911,13 +4157,9 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
         onConfirm={confirmApproval}
         onClose={()=>setSigOpen(false)}
       />
-    )}
-    {zoomImage && (
-      <div className="fixed inset-0 bg-black/95 z-[60] flex items-center justify-center p-4" onClick={()=>setZoomImage(null)}>
-        <button onClick={()=>setZoomImage(null)} className="absolute top-4 text-white/80 p-2" style={{ [isRtl?'left':'right']:16 }}><X size={26}/></button>
-        <img src={zoomImage} alt="" className="max-w-full max-h-full object-contain rounded-lg" onClick={e=>e.stopPropagation()}/>
       </div>
     )}
+    {galleryAt != null && <PhotoGalleryViewer photos={allPhotos} index={galleryAt} isRtl={isRtl} onClose={() => setGalleryAt(null)}/>}
     </>
   );
 }
