@@ -7639,7 +7639,12 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                         )}
 
                         {hasTransport && (
-                          <OrderSection id={sid('transport')} title={isRtl ? '🚛 نقل السيارة' : '🚛 Vehicle Transport'}>
+                          <OrderSection id={sid('transport')} title={isRtl ? '🚛 نقل السيارة' : '🚛 Vehicle Transport'}
+                            right={relOrd && (relOrd.pickup_method === 'team' || relOrd.return_pickup_method === 'team')
+                              && (!relOrd.towing_required || relOrd.pickup_method === 'team')
+                              && (!relOrd.return_towing_required || relOrd.return_pickup_method === 'team')
+                              ? <span className="inline-block px-3 py-1 rounded-full text-[12px] font-black" style={{ background:'rgba(34,197,94,0.15)', color:'#16a34a' }}>{isRtl ? 'مجاني' : 'Free'}</span>
+                              : null}>
                       {/* ── نقل السيارة بالساطحة (ذهاب + عودة) — يجب حسمها ودفعها (لو مطلوب دفع) قبل أي شيء تاني ──
                           Outbound is a decision the customer makes (team vs flatbed); return is
                           staff-set (they know the car's ready and how it's getting back), so it's
@@ -8496,14 +8501,16 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                             )}
                             {jc.mileage_in && (
                               <div className="flex items-center justify-between gap-2 text-[13px] py-1.5" style={{ borderBottom:'1px solid #f3f4f6' }}>
-                                <span style={{ color:'#6b7280' }}>{isRtl ? 'قراءة العداد عند الاستلام' : 'Mileage at pickup'}</span>
-                                <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_in).toLocaleString('en-US')} {isRtl ? 'كم' : 'km'}</span>
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'عداد الكيلومترات عند الاستلام' : 'Odometer at drop-off'}</span>
+                                <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_in).toLocaleString('en-US')} {isRtl ? 'كم' : 'KM'}</span>
                               </div>
                             )}
-                            {jc.mileage_out && (
+                            {(jc.mileage_out || jc.mileage_in) && (
                               <div className="flex items-center justify-between gap-2 text-[13px] py-1.5">
-                                <span style={{ color:'#6b7280' }}>{isRtl ? 'قراءة العداد عند التسليم' : 'Mileage at delivery'}</span>
-                                <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_out).toLocaleString('en-US')} {isRtl ? 'كم' : 'km'}</span>
+                                <span style={{ color:'#6b7280' }}>{isRtl ? 'عداد الكيلومترات عند التسليم' : 'Odometer at pickup'}</span>
+                                {jc.mileage_out
+                                  ? <span className="font-bold" dir="ltr" style={{ color:'#1f2937' }}>{Number(jc.mileage_out).toLocaleString('en-US')} {isRtl ? 'كم' : 'KM'}</span>
+                                  : <span className="font-semibold" style={{ color:'#9ca3af' }}>{isRtl ? 'يُسجَّل عند التسليم' : 'Recorded at delivery'}</span>}
                               </div>
                             )}
                           </div>
