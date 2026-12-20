@@ -423,11 +423,24 @@ const JOB_REJECTED_CLOSED_LABEL = { ar:'تم إغلاق الطلب', en:'Request
 const rejectedAllOverride = (order) => !!(order?.customer_rejected &&
   (Number(order?.total_parts_price || 0) + Number(order?.total_labor_price || 0)) <= 0.001);
 
+// Entries written by database triggers use Postgres' text format
+// ("2026-10-22 19:15:19.659128+00"), which Safari can't parse ("Invalid
+// Date" on iPhones). Normalised to ISO ("2026-10-22T19:15:19.659+00:00").
+const normalizeTs = (ts) => {
+  if (!ts) return null;
+  let s = String(ts).trim().replace(' ', 'T');
+  s = s.replace(/(\.\d{3})\d+/, '$1');
+  s = s.replace(/([+-]\d{2})$/, '$1:00');
+  return Number.isNaN(new Date(s).getTime()) ? null : s;
+};
+
 const getStatusTimes = (history, statusKey) => {
   if (!Array.isArray(history)) return null;
-  const idx = history.findIndex(h => h.status === statusKey);
+  // Latest visit to this status (a job card can go back a step and return).
+  let idx = -1;
+  for (let i = history.length - 1; i >= 0; i--) if (history[i].status === statusKey) { idx = i; break; }
   if (idx === -1) return null;
-  return { start: history[idx].at, end: history[idx+1]?.at || null };
+  return { start: normalizeTs(history[idx].at), end: normalizeTs(history[idx+1]?.at) };
 };
 
 // Read-only status timeline shown to the customer — mirrors the staff view,
@@ -647,7 +660,7 @@ const JobStatusStrip = ({ jobCard, isRtl, tr }) => {
     const target = el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2;
     box.scrollTo({ left: target, behavior: 'auto' });
   }, [jobCard.job_status]);
-  const fmt = iso => iso ? new Date(iso).toLocaleString(isRtl ? 'ar-QA' : 'en-QA', { day:'numeric', month:'numeric', hour:'numeric', minute:'2-digit' }) : '';
+  const fmt = iso => iso ? new Date(iso).toLocaleString(isRtl ? 'ar-QA' : 'en-QA', { day:'numeric', month:'numeric', hour:'numeric', minute:'2-digit', timeZone:'Asia/Qatar' }) : '';
   return (
     <div>
       <div className="overflow-x-auto -mx-3.5 px-3.5 pb-1" style={{ scrollbarWidth:'none', WebkitMaskImage:'linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)' }}>
@@ -8252,7 +8265,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                               amount={laborDisplayAmount}
                               status={laborEffectiveStatus}
                               canPay={canPayBase && !laborCoveredByPayments}
-                              disabledHint={towingPending ? (isRtl ? 'ادفعي تكلفة الساطحة أولاً' : 'Pay the flatbed fee first') : undefined}
+                              disabledHint={towingPending ? (isRtl ? 'ادفع تكلفة الساطحة أولاً' : 'Pay the flatbed fee first') : undefined}
                               onPay={() => setPayMethodModal({ orderId: relOrd.id, types: ['labor'], amount: laborDisplayAmount })}
                               tr={tr} isRtl={isRtl} cc={cc}
                             />
