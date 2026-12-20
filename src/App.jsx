@@ -3679,6 +3679,22 @@ function PartsTrackingNote({ pr, isRtl }) {
   );
 }
 
+// A part's name in the customer's OTHER language, shown smaller under the
+// main one (parts only), so both are visible in full. Empty when the two are
+// the same (e.g. a name that hasn't been translated yet).
+const partOtherName = (name, lang) => {
+  const main = (name?.[lang] || name?.ar || name?.en || '').trim();
+  const other = ((lang === 'ar' ? name?.en : name?.ar) || '').trim();
+  return other && other !== main ? other : '';
+};
+function PartAltName({ name, lang }) {
+  const t = partOtherName(name, lang);
+  if (!t) return null;
+  const ar = lang !== 'ar';
+  return <span dir={ar ? 'rtl' : 'ltr'} className="block font-semibold mt-0.5"
+    style={{ fontSize:'0.8em', opacity:0.65, textAlign: ar ? 'left' : 'right', overflowWrap:'anywhere' }}>{t}</span>;
+}
+
 function PartsJourneyStrip({ steps, cur, isRtl }) {
   const curRef = useRef(null);
   useEffect(() => {
@@ -3905,6 +3921,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
           <div className="flex-1 min-w-0">
             <p className="font-black text-[14.5px]" style={{ color:'#1f2937' }}>
               {partName(it)}{Number(it.quantity||1) > 1 && <span style={{ color:'#9ca3af', fontWeight:600 }}> × {it.quantity}</span>}
+              <PartAltName name={it.part_snapshot?.name} lang={lang}/>
             </p>
             {Number(it.quoted_sell_price) > 0 && <p className="font-black mt-0.5" style={{ color:'#a16207', fontSize: compact ? 13.5 : 15 }}>{lineTotal(it).toFixed(3)} {qar}</p>}
             {!compact && (it.part_number || it.source_country) && (
@@ -3956,7 +3973,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
           <div className="px-4 pt-4 pb-3.5 text-white" style={{ background:'linear-gradient(160deg,#8f3b46,#5e232b)' }}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="font-black text-[17px] leading-snug">{title}{carLabel ? ` · ${carLabel}` : ''}</p>
+                <p className="font-black text-[17px] leading-snug">{title}{carLabel ? ` · ${carLabel}` : ''}{items.length === 1 && <PartAltName name={items[0]?.part_snapshot?.name} lang={lang}/>}</p>
                 <p className="text-xs mt-1 opacity-80"><span className="font-mono">{po.request_number}</span>{po.created_at ? ` · ${fmtD(po.created_at)}` : ''}</p>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
@@ -4032,7 +4049,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                   return (
                     <div key={it.id} className="rounded-2xl p-3" style={{ background:'#f8fafc', border:'1.5px dashed #cbd5e1' }}>
                       <div className="flex items-center justify-between gap-2">
-                        <p className="font-extrabold text-[13.5px]" style={{ color:'#475569' }}>{partName(it)}{Number(it.quantity||1) > 1 && <span> × {it.quantity}</span>}</p>
+                        <p className="font-extrabold text-[13.5px]" style={{ color:'#475569' }}>{partName(it)}{Number(it.quantity||1) > 1 && <span> × {it.quantity}</span>}<PartAltName name={it.part_snapshot?.name} lang={lang}/></p>
                         <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold flex-shrink-0" style={{ background:'#e2e8f0', color:'#64748b' }}>{isRtl ? 'غير متاحة حاليًا' : 'Currently unavailable'}</span>
                       </div>
                       {reason && <p className="text-[12px] mt-1" style={{ color:'#64748b' }}>{isRtl ? 'السبب: ' : 'Reason: '}{reason}</p>}
@@ -4042,7 +4059,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                 {rejectedItems.length > 0 && (
                   <div className="rounded-xl p-3" style={{ background:'rgba(239,68,68,0.07)', border:'1px solid rgba(239,68,68,0.25)' }}>
                     <p className="text-xs font-bold mb-1" style={{ color:'#ef4444' }}>{isRtl?'القطع غير الموافق عليها':'Not approved'}</p>
-                    {rejectedItems.map(it => <p key={it.id} className="text-[13px]" style={{ color:'#ef4444' }}>— {partName(it)}</p>)}
+                    {rejectedItems.map(it => <p key={it.id} className="text-[13px]" style={{ color:'#ef4444' }}>— {partName(it)}<PartAltName name={it.part_snapshot?.name} lang={lang}/></p>)}
                   </div>
                 )}
                 {totalQuoted > 0 && (
@@ -4239,7 +4256,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
 
       <div className="rounded-2xl p-5 space-y-4" style={{ background: C.card }}>
         <div>
-          <h3 className="font-black text-lg" style={{ color: C.cardText }}>{title}</h3>
+          <h3 className="font-black text-lg" style={{ color: C.cardText }}>{title}{items.length === 1 && <PartAltName name={items[0]?.part_snapshot?.name} lang={lang}/>}</h3>
           <p className="text-xs mt-1 font-mono" style={{ color: C.cardMuted }}>{po.request_number}</p>
         </div>
 
@@ -4255,6 +4272,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
                   <p className="font-bold text-base" style={{ color: C.text }}>
                     {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}
                     {Number(it.quantity||1) > 1 && <span style={{ color: C.muted }}> × {it.quantity}</span>}
+                    <PartAltName name={it.part_snapshot?.name} lang={lang}/>
                   </p>
                   {Number(it.quoted_sell_price) > 0 && (
                     <span className="font-black text-sm flex-shrink-0" style={{ color: C.gold }}>{lineTotal(it).toFixed(3)} {isRtl?'ر.ق':'QAR'}</span>
@@ -4305,7 +4323,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
           <div className="rounded-xl p-3" style={{ background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.25)' }}>
             <p className="text-xs font-bold mb-1" style={{ color:'#ef4444' }}>{isRtl?'القطع المرفوضة':'Rejected Items'}</p>
             {rejectedItems.map(it => (
-              <p key={it.id} className="text-sm" style={{ color:'#ef4444' }}>— {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}</p>
+              <p key={it.id} className="text-sm" style={{ color:'#ef4444' }}>— {it.part_snapshot?.name?.[lang] || it.part_snapshot?.name?.ar}<PartAltName name={it.part_snapshot?.name} lang={lang}/></p>
             ))}
           </div>
         )}
@@ -7192,7 +7210,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
             <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full mb-1" style={{ background:'rgba(0,0,0,0.12)', color:cc.txt }}>
               {isRtl ? 'طلب قطع غيار' : 'Spare Parts Request'}
             </span>
-            <p className="font-bold text-sm" style={{ color:cc.txt }}>{title}</p>
+            <p className="font-bold text-sm" style={{ color:cc.txt }}>{title}{items.length === 1 && <PartAltName name={items[0]?.part_snapshot?.name} lang={lang}/>}</p>
             <p className="text-xs mt-1 font-mono" style={{ color:cc.sub }}>{po.request_number}</p>
           </div>
           <span className="px-2.5 py-1 rounded-full text-sm font-bold flex-shrink-0" style={{ background:badgeC.bg, color:badgeC.txt }}>{st.label}</span>
@@ -7416,7 +7434,7 @@ function MyOrdersView({ lang, tr, isRtl, user, profile, onCountChange, theme, hi
                               <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full mb-1" style={{ background:'rgba(255,255,255,0.15)', color:'#fff' }}>
                                 {isRtl ? 'طلب قطع غيار' : 'Spare Parts Request'}
                               </span>
-                              <p className="text-sm font-bold" style={{ color:cc.txt }}>{linkedPOTitle}</p>
+                              <p className="text-sm font-bold" style={{ color:cc.txt }}>{linkedPOTitle}{linkedPOItems.length === 1 && <PartAltName name={linkedPOItems[0]?.part_snapshot?.name} lang={lang}/>}</p>
                               <p className="text-[11px] mt-0.5 font-mono" style={{ color:cc.sub }}>{linkedPO.request_number}</p>
                             </>
                           ) : (
