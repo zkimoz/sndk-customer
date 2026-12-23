@@ -3695,6 +3695,18 @@ function PartAltName({ name, lang }) {
     style={{ fontSize:'0.8em', opacity:0.65, textAlign: ar ? 'left' : 'right', overflowWrap:'anywhere' }}>{t}</span>;
 }
 
+// Shown under every spare-parts price total: the quoted price is final.
+function PartsAllInclusiveNote({ isRtl }) {
+  return (
+    <div className="flex items-start gap-2 rounded-xl px-3 py-2.5 mt-2" style={{ background:'#ecfdf3', border:'1px solid #86efac' }}>
+      <span className="font-black text-[15px] leading-5" style={{ color:'#15803d' }}>✓</span>
+      <p className="text-[13px] font-extrabold leading-5" style={{ color:'#166534' }}>
+        {isRtl ? 'السعر شامل الشحن والجمارك والضرائب والتوصيل إلى موقعك.' : 'The price includes shipping, customs, taxes and delivery to your location.'}
+      </p>
+    </div>
+  );
+}
+
 function PartsJourneyStrip({ steps, cur, isRtl }) {
   const curRef = useRef(null);
   useEffect(() => {
@@ -4068,6 +4080,7 @@ function PartOrderDetailModal({ partOrder: po, lang, isRtl, profile, carBrands =
                     <p className="text-xl font-black" style={{ color:'#a16207' }}>{totalQuoted.toFixed(3)} {qar}</p>
                   </div>
                 )}
+                {totalQuoted > 0 && <PartsAllInclusiveNote isRtl={isRtl}/>}
                 {needsApproval && (
                   <div className="space-y-1.5">
                     <button onClick={()=>allDecided && setSigOpen(true)} disabled={!allDecided}
@@ -4334,6 +4347,7 @@ function PublicPartOrderView({ isRtl, token, onApproveClick }) {
             <p className="text-2xl font-black" style={{ color: C.gold }}>{totalQuoted.toFixed(3)} {isRtl?'ر.ق':'QAR'}</p>
           </div>
         )}
+        {totalQuoted > 0 && <PartsAllInclusiveNote isRtl={isRtl}/>}
 
         {isApproved && (
           <div className="rounded-xl p-3" style={{ background:'rgba(34,197,94,0.1)', border:'1px solid rgba(34,197,94,0.3)' }}>
