@@ -3502,6 +3502,9 @@ function relTimeAr(d, isRtl) {
   if (h < 24) return `${h}h ago`;
   return `${Math.round(h / 24)}d ago`;
 }
+// A staff tracking step in the customer's language (staff type one language,
+// the admin stores both); older steps only have `text`.
+const trackStepText = (st, isRtl) => (isRtl ? st?.ar : st?.en) || st?.text || '';
 function PartsProgressBar({ po, isRtl, accent = '#722F37', text = C.text, muted = C.muted, track = 'rgba(148,163,184,0.35)', compact = false, showDetails = false }) {
   const [open, setOpen] = useState(false);
   const pr = partsProgress(po);
@@ -3514,7 +3517,7 @@ function PartsProgressBar({ po, isRtl, accent = '#722F37', text = C.text, muted 
   ];
   const caption = pr.step === 4 ? (isRtl ? 'تم تسليم القطع ✓' : 'Parts delivered ✓')
     : pr.stage === 'customs' ? (isRtl ? 'الشحنة في الجمرك حاليًا' : 'The shipment is in customs')
-    : (pr.stage === 'shipped' && pr.customSteps.length) ? pr.customSteps[pr.customSteps.length - 1].text
+    : (pr.stage === 'shipped' && pr.customSteps.length) ? trackStepText(pr.customSteps[pr.customSteps.length - 1], isRtl)
     : null;
   const pct = Math.min(pr.step, 3) / 3 * 100;
   return (
@@ -3583,7 +3586,7 @@ function TrackingTimeline({ stage, isRtl, customSteps }) {
   TRACKING_STAGES.forEach((s, i) => {
     nodes.push({ key: s, label: TRACKING_STAGE_LABELS[s][isRtl ? 'ar' : 'en'], done: i <= idx, custom: false });
     if (i === shippedIdx) {
-      steps.forEach((step, si) => nodes.push({ key: `custom-${si}`, label: step.text, done: true, custom: true }));
+      steps.forEach((step, si) => nodes.push({ key: `custom-${si}`, label: trackStepText(step, isRtl), done: true, custom: true }));
     }
   });
   return (
@@ -3656,7 +3659,7 @@ function PartsTrackingNote({ pr, isRtl }) {
   const [open, setOpen] = useState(false);
   const caption = pr.step === 4 ? (isRtl ? 'تم تسليم القطع ✓' : 'Parts delivered ✓')
     : pr.stage === 'customs' ? (isRtl ? '📦 الشحنة في الجمرك حاليًا' : '📦 The shipment is in customs')
-    : (pr.stage === 'shipped' && pr.customSteps.length) ? `📦 ${pr.customSteps[pr.customSteps.length - 1].text}`
+    : (pr.stage === 'shipped' && pr.customSteps.length) ? `📦 ${trackStepText(pr.customSteps[pr.customSteps.length - 1], isRtl)}`
     : null;
   return (
     <div>
