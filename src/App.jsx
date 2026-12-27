@@ -5113,6 +5113,10 @@ ${unavailableItems.length > 0 ? `
     <div class="totals-row totals-grand"><span>المتبقي / Remaining</span><span dir="ltr">${remainingDue.toFixed(3)} QAR</span></div>
     ` : `<div class="totals-row totals-grand"><span>الإجمالي / Total</span><span dir="ltr">${grandTotal.toFixed(3)} QAR</span></div>`}
   </div>
+  <div style="margin-top:10px;padding:9px 12px;border:1px solid #86efac;background:#ecfdf3;border-radius:8px;color:#166534;font-size:12px;font-weight:700;line-height:1.6">
+    ✓ السعر شامل الشحن والجمارك والضرائب والتوصيل إلى موقعك.<br/>
+    <span dir="ltr" style="display:block;text-align:left">✓ The price includes shipping, customs, taxes and delivery to your location.</span>
+  </div>
 </div>
 
 ${isApproved ? `
