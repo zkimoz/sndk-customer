@@ -1127,6 +1127,7 @@ const PPF_COLORS = [
   { key:'black', hex:'#0a0a0a', ar:'أسود', en:'Black' },
   { key:'white', hex:'#f5f5f5', ar:'أبيض', en:'White' },
   { key:'pearl-white', hex:'#f0ece0', ar:'أبيض لؤلؤي', en:'Pearl White' },
+  { key:'snow-white', hex:'#fdfeff', ar:'أبيض ثلجي', en:'Snow White' },
   { key:'silver', hex:'#c0c0c0', ar:'فضي', en:'Silver' },
   { key:'gunmetal', hex:'#4b4b4d', ar:'رمادي غانميتال', en:'Gunmetal Grey' },
   { key:'red', hex:'#c21807', ar:'أحمر', en:'Red' },
