@@ -13,7 +13,7 @@ const CUSTOMER_FROM_EMAIL = Deno.env.get("CUSTOMER_FROM_EMAIL") || "SNDK <norepl
 // opted in individually via notify_email in الموظفين.
 const DEPARTMENT_EMAILS = ["info@sndkqa.com", "workshop@sndkqa.com", "customerservice@sndkqa.com"];
 const STAFF_EVENTS = new Set(["quotation_approved", "new_booking", "payment_received", "payment_method_chosen", "part_request_created", "part_order_payment_method_chosen", "part_order_payment_received", "wallet_topup_received"]);
-const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started", "request_cancelled", "jc_approval_reminder", "jc_payment_reminder", "po_payment_reminder"]);
+const CUSTOMER_EVENTS = new Set(["status_changed", "quotation_sent", "invoice_ready", "job_closed", "resignature_requested", "payment_receipt", "part_request_priced", "part_request_tracking", "part_request_delivered", "part_order_receipt_ready", "part_order_invoice_ready", "part_request_approval_reminder", "review_reminder", "tracking_started", "request_cancelled", "jc_approval_reminder", "jc_payment_reminder", "po_payment_reminder"]);
 
 // Short, Arabic-only push body per customer event — the subject line
 // already built above (bi(ar, en)) supplies the push title (its Arabic
@@ -26,6 +26,7 @@ const PUSH_BODY_AR: Record<string, string> = {
   resignature_requested: "مطلوب توقيع جديد على عرض السعر",
   payment_receipt: "تم استلام دفعتك بنجاح",
   part_request_priced: "تم تسعير طلب قطعة الغيار",
+  part_request_tracking: "تحديث جديد على شحنة قطع الغيار",
   part_request_delivered: "تم تسليم طلب قطعة الغيار",
   part_order_receipt_ready: "إيصال الدفع جاهز",
   part_order_invoice_ready: "الفاتورة الضريبية لطلب قطعة الغيار جاهزة",
@@ -221,6 +222,12 @@ serve(async (req) => {
         if (validRow.length) {
           customPushBody = `تم تسعير طلب قطع الغيار ${requestNumber || ""} — العرض ساري حتى ${validRow[0][1]}\nYour spare-parts request ${requestNumber || ""} has been priced — valid until ${validRow[0][1]}`;
         }
+      } else if (event === "part_request_tracking") {
+        // Push only (no email) — staff can add several tracking steps a day.
+        subject = bi(`📦 تحديث على شحنة قطع الغيار — ${requestNumber || ""}`, `Spare-parts shipment update — ${requestNumber || ""}`);
+        const ar = String(statusLabelAr || "").trim(), en = String(statusLabelEn || "").trim();
+        if (ar || en) customPushBody = ar && en && ar !== en ? `${ar}\n${en}` : (ar || en);
+        recipients = [];
       } else if (event === "part_request_delivered") {
         subject = bi(`✅ تم تسليم قطعة الغيار — ${requestNumber || ""}`, `Your spare part has been delivered — ${requestNumber || ""}`);
         html = wrap(bi("تم تسليم طلب قطعة الغيار", "Your Spare Part Request Has Been Delivered"), [
