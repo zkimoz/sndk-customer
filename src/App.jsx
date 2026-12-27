@@ -3148,7 +3148,7 @@ function PaymentMethodModal({ orderId, types, amount, user, customerName, isRtl,
               }
             </button>
             <p className="text-[11px] text-center flex items-center justify-center gap-1" style={{ color:mc.sub }}>
-              <Lock size={11}/>{isRtl ? 'دفع آمن ومشفر بالكامل' : 'Fully secure, encrypted payment'}
+              <Lock size={11} className="flex-shrink-0"/>{isRtl ? 'دفع آمن ومشفّر عبر بوابة SkipCash، ولا نطّلع على بيانات بطاقتك ولا نحتفظ بها.' : 'Secure, encrypted payment through SkipCash — we never see or store your card details.'}
             </p>
             {skipcashError && <p className="text-xs font-bold text-center" style={{ color:'#fca5a5' }}>{skipcashError}</p>}
           </div>
@@ -3414,7 +3414,7 @@ function PartOrderPaymentModal({ partOrderId, amount, requestNumber, customerNam
               }
             </button>
             <p className="text-[11px] text-center flex items-center justify-center gap-1" style={{ color:mc.sub }}>
-              <Lock size={11}/>{isRtl ? 'دفع آمن ومشفر بالكامل' : 'Fully secure, encrypted payment'}
+              <Lock size={11} className="flex-shrink-0"/>{isRtl ? 'دفع آمن ومشفّر عبر بوابة SkipCash، ولا نطّلع على بيانات بطاقتك ولا نحتفظ بها.' : 'Secure, encrypted payment through SkipCash — we never see or store your card details.'}
             </p>
             {skipcashError && <p className="text-xs font-bold text-center" style={{ color:'#fca5a5' }}>{skipcashError}</p>}
           </div>
@@ -12874,8 +12874,10 @@ function ReviewStep({ lang, tr, formData, setStep, prevStep, loading, setLoading
     setLoading(true);
     try {
       // Store cart as JSON array in service_type
+      // `details` = what the customer picked (finish/colour/size) — kept on the
+      // appointment itself too, so it survives even if the auto-quote lines fail.
       const serviceType = cart.length > 0
-        ? JSON.stringify(cart.map(s => ({ id: s.id, name: s.name, catName: s.catName })))
+        ? JSON.stringify(cart.map(s => ({ id: s.id, name: s.name, catName: s.catName, ...(s.extraLabel ? { details: s.extraLabel } : {}) })))
         : (formData.serviceName || '');
       let carId = formData.carId;
       // Namespaced under the owner's user id, same as the profile's own
