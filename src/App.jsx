@@ -1148,6 +1148,36 @@ const PPF_MATTE_COLORS = [
   { key:'matte-gunmetal', hex:'#3a3b3c', ar:'رمادي غانميتال مطفي', en:'Matte Gunmetal' },
   { key:'matte-bronze', hex:'#6b4e2e', ar:'برونزي مطفي', en:'Matte Bronze' },
 ];
+
+// Staff-editable content (app_content table, edited in the admin panel):
+// colour palettes and short notes. The constants above are the fallback if
+// the table can't be read, so the site never shows an empty palette.
+const APP_CONTENT_FALLBACK = {
+  leather_colors: LEATHER_COLORS, fabric_colors: FABRIC_COLORS,
+  ppf_colors: PPF_COLORS, ppf_matte_colors: PPF_MATTE_COLORS,
+  parts_price_note: { ar: 'السعر شامل الشحن والجمارك والضرائب والتوصيل إلى موقعك.', en: 'The price includes shipping, customs, taxes and delivery to your location.' },
+};
+let appContentCache = null;
+let appContentPromise = null;
+const loadAppContent = () => {
+  appContentPromise = appContentPromise || supabase.from('app_content').select('key, value')
+    .then(({ data }) => { appContentCache = Object.fromEntries((data || []).map(r => [r.key, r.value])); return appContentCache; })
+    .catch(() => { appContentPromise = null; return {}; });
+  return appContentPromise;
+};
+const pickAppContent = (c, key) => {
+  const v = c?.[key], fb = APP_CONTENT_FALLBACK[key];
+  if (Array.isArray(fb)) {
+    const ok = Array.isArray(v) ? v.filter(s => s && s.key && s.hex && (s.ar || s.en)) : [];
+    return ok.length ? ok : fb;
+  }
+  return v && (v.ar || v.en) ? v : fb;
+};
+function useAppContent() {
+  const [c, setC] = useState(appContentCache);
+  useEffect(() => { if (!appContentCache) loadAppContent().then(setC); }, []);
+  return key => pickAppContent(c, key);
+}
 const PPF_CAR_SIZES = [
   { key:'sedan', ar:'سيدان', en:'Sedan' },
   { key:'suv', ar:'سيارة كبيرة / دفع رباعي', en:'Large / SUV' },
@@ -3701,11 +3731,12 @@ function PartAltName({ name, lang }) {
 
 // Shown under every spare-parts price total: the quoted price is final.
 function PartsAllInclusiveNote({ isRtl }) {
+  const note = useAppContent()('parts_price_note');
   return (
     <div className="flex items-start gap-2 rounded-xl px-3 py-2.5 mt-2" style={{ background:'#ecfdf3', border:'1px solid #86efac' }}>
       <span className="font-black text-[15px] leading-5" style={{ color:'#15803d' }}>✓</span>
       <p className="text-[13px] font-extrabold leading-5" style={{ color:'#166534' }}>
-        {isRtl ? 'السعر شامل الشحن والجمارك والضرائب والتوصيل إلى موقعك.' : 'The price includes shipping, customs, taxes and delivery to your location.'}
+        {(isRtl ? note.ar : note.en) || note.ar || note.en}
       </p>
     </div>
   );
@@ -5114,8 +5145,8 @@ ${unavailableItems.length > 0 ? `
     ` : `<div class="totals-row totals-grand"><span>الإجمالي / Total</span><span dir="ltr">${grandTotal.toFixed(3)} QAR</span></div>`}
   </div>
   <div style="margin-top:10px;padding:9px 12px;border:1px solid #86efac;background:#ecfdf3;border-radius:8px;color:#166534;font-size:12px;font-weight:700;line-height:1.6">
-    ✓ السعر شامل الشحن والجمارك والضرائب والتوصيل إلى موقعك.<br/>
-    <span dir="ltr" style="display:block;text-align:left">✓ The price includes shipping, customs, taxes and delivery to your location.</span>
+    ✓ ${escapeHtml(pickAppContent(appContentCache, 'parts_price_note').ar || '')}<br/>
+    <span dir="ltr" style="display:block;text-align:left">✓ ${escapeHtml(pickAppContent(appContentCache, 'parts_price_note').en || '')}</span>
   </div>
 </div>
 
@@ -9564,6 +9595,7 @@ function ServicesView({ lang, tr, isRtl, user, expanded, setExpanded, serviceCat
 // booking wizard work completely unchanged — this page only needs to toggle
 // cards in and out of that same cart.
 function CarCareView({ lang, isRtl, serviceCategories, allSubServices, cart, addToCart, removeFromCart, goHome, catNames = CARE_CAT_NAMES, showUnsureCard = false }) {
+  const content = useAppContent();
   const loading = serviceCategories.length === 0;
   const cat = serviceCategories.find(c => catNames.has(c.name?.ar) || catNames.has(c.name?.en));
   const subs = (cat ? allSubServices.filter(s => s.category_id === cat.id) : [])
@@ -9862,7 +9894,7 @@ function CarCareView({ lang, isRtl, serviceCategories, allSubServices, cart, add
                   const optPrice = Number(opt.sell_price || 0);
                   const optInCart = cart.some(x => x.id === optId);
                   const colorType = opt.color_type || 'none';
-                  const palette = colorType === 'leather' ? LEATHER_COLORS : colorType === 'fabric' ? FABRIC_COLORS : null;
+                  const palette = colorType === 'leather' ? content('leather_colors') : colorType === 'fabric' ? content('fabric_colors') : null;
                   const isPpf = colorType === 'ppf';
                   // Same idea as PPF's finish×car-size matrix but with no
                   // finish axis — just one price per car size (e.g. Polish).
@@ -9875,7 +9907,7 @@ function CarCareView({ lang, isRtl, serviceCategories, allSubServices, cart, add
                   // leather/fabric colors stay optional, matching how they
                   // already worked before PPF existed.
                   const ppfNeedsColor = ppfFinish?.key === 'color' || ppfFinish?.key === 'matte_color';
-                  const ppfPalette = ppfFinish?.key === 'color' ? PPF_COLORS : ppfFinish?.key === 'matte_color' ? PPF_MATTE_COLORS : null;
+                  const ppfPalette = ppfFinish?.key === 'color' ? content('ppf_colors') : ppfFinish?.key === 'matte_color' ? content('ppf_matte_colors') : null;
                   // A PPF option's price depends on the finish×car-size cell
                   // staff priced in سندك-admin — only known once both are
                   // picked, unlike every other option's single flat price.
