@@ -11069,6 +11069,7 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
                 <span className="text-sm font-semibold" style={{ color:pc.txt }}>{value}</span>
               </div>
             ))}
+            <PhoneConfirmBox profile={profile} user={user} isRtl={isRtl}/>
             {profileMsg && <p className="text-xs pt-1 font-semibold" style={{ color:pc.fg }}>{profileMsg}</p>}
           </div>
         )}
@@ -13187,6 +13188,11 @@ function MobNavItem({ icon:Icon, label, active, onClick, badge }) {
 // Supabase Auth's English messages, shown in the customer's language (MSA in
 // Arabic) — same table as sndk-customer-mobile's src/lib/authErrors.ts.
 const AUTH_ERROR_RULES = [
+  [/phone.*already.*(registered|exists|taken)|already been registered.*phone/i, 'رقم الجوال هذا مرتبط بحساب آخر', 'This phone number is linked to another account'],
+  [/token has expired|otp.*(expired|invalid)|invalid.*(otp|token)/i, 'رمز التحقق غير صحيح أو انتهت صلاحيته', 'The verification code is incorrect or has expired'],
+  [/signups not allowed for otp/i, 'لا يوجد حساب مرتبط بهذا الرقم', 'No account is linked to this number'],
+  [/invalid phone|phone number.*(invalid|format)/i, 'رقم الجوال غير صحيح', 'The phone number is not valid'],
+  [/sms|otp.*(provider|send)|sending.*otp/i, 'تعذّر إرسال رمز التحقق إلى جوالك حاليًا، يُرجى المحاولة مرة أخرى بعد دقيقة', "We couldn't send the verification code right now — please try again in a minute"],
   [/invalid login credentials/i, 'البريد الإلكتروني أو كلمة المرور غير صحيحة', 'Incorrect email or password'],
   [/email not confirmed/i, 'يرجى تأكيد بريدك الإلكتروني أولاً من الرسالة التي أرسلناها إليك', 'Please confirm your email first using the message we sent you'],
   [/already registered|already been registered|user already exists/i, 'هذا البريد الإلكتروني مسجّل بالفعل', 'This email is already registered'],
@@ -13226,6 +13232,268 @@ function emailTypoSuggestion(email) {
   return best ? `${local}@${best}` : null;
 }
 
+// ── Phone (SMS code) sign-in / sign-up, next to email. Supabase sends the
+// code through Twilio Verify. phone_login_status() decides the path:
+//   linked     → this number is already confirmed on an account: send a code
+//   new        → nobody has it: ask for the name, then send a code (creates the account)
+//   email_only → an email account lists this number but never confirmed it:
+//                sign in by email once and confirm it from the account page,
+//                so the same account is used (never a duplicate).
+function PhoneOtpAuth({ isRtl, tr, onSuccess, onUseEmail, initialReferralCode }) {
+  const [step, setStep] = useState('phone'); // 'phone' | 'name' | 'code'
+  const [phone, setPhone] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [referral, setReferral] = useState(initialReferralCode || '');
+  const [code, setCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [emailOnly, setEmailOnly] = useState(false);
+  const [wait, setWait] = useState(0);
+  const [isNew, setIsNew] = useState(false);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait(w => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+  const inp = { background:C.input, border:`1px solid ${C.border}`, color:C.text };
+  const e164 = `+974${phone}`;
+
+  const sendCode = async (asNew) => {
+    const { error: err } = await supabase.auth.signInWithOtp({
+      phone: e164,
+      options: asNew
+        ? { shouldCreateUser: true, data: { full_name: fullName.trim(), phone_number: phone, language_preference: isRtl ? 'ar' : 'en', referral_code_used: referral.trim().toUpperCase() || null } }
+        : { shouldCreateUser: false },
+    });
+    if (err) throw err;
+    setCode(''); setStep('code'); setWait(60);
+  };
+
+  const submitPhone = async e => {
+    e.preventDefault(); setError(''); setEmailOnly(false);
+    if (phone.length !== 8) { setError(tr.phoneError); return; }
+    setLoading(true);
+    try {
+      const { data: status, error: sErr } = await supabase.rpc('phone_login_status', { p_phone: phone });
+      if (sErr) throw sErr;
+      if (status === 'invalid') { setError(tr.phoneError); return; }
+      if (status === 'email_only') { setEmailOnly(true); return; }
+      if (status === 'new') { setIsNew(true); setStep('name'); return; }
+      setIsNew(false);
+      await sendCode(false);
+    } catch (err) { setError(authErrorText(err?.message, isRtl, tr.authError)); }
+    finally { setLoading(false); }
+  };
+
+  const submitName = async e => {
+    e.preventDefault(); setError('');
+    if (!fullName.trim()) return;
+    setLoading(true);
+    try { await sendCode(true); }
+    catch (err) { setError(authErrorText(err?.message, isRtl, tr.authError)); }
+    finally { setLoading(false); }
+  };
+
+  const submitCode = async e => {
+    e.preventDefault(); setError('');
+    if (code.length < 4) return;
+    setLoading(true);
+    try {
+      const { error: vErr } = await supabase.auth.verifyOtp({ phone: e164, token: code, type: 'sms' });
+      if (vErr) throw vErr;
+      onSuccess();
+    } catch (err) { setError(authErrorText(err?.message, isRtl, tr.authError)); }
+    finally { setLoading(false); }
+  };
+
+  const resend = async () => {
+    if (wait > 0 || loading) return;
+    setError(''); setLoading(true);
+    try { await sendCode(isNew); }
+    catch (err) { setError(authErrorText(err?.message, isRtl, tr.authError)); }
+    finally { setLoading(false); }
+  };
+
+  const focus = e => e.target.style.borderColor = '#722F37';
+  const blur = e => e.target.style.borderColor = C.border;
+  const submitBtn = (label) => (
+    <button type="submit" disabled={loading}
+      className="w-full py-3.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-all"
+      style={{ background:'#722F37', color:'#ffffff', opacity:loading?0.7:1 }}>
+      {loading ? <Loader2 size={16} className="animate-spin"/> : null}{label}
+    </button>
+  );
+  const errorBox = error && (
+    <div className="text-center py-1 rounded-lg" style={{ background:'rgba(248,113,113,0.1)' }}>
+      <p className="text-sm px-2" style={{ color:'#f87171' }}>{error}</p>
+    </div>
+  );
+
+  if (step === 'code') return (
+    <form onSubmit={submitCode} className="space-y-3">
+      <p className="text-sm text-center" style={{ color:C.muted }}>
+        {isRtl ? 'أرسلنا رمز التحقق برسالة نصية إلى' : 'We sent a verification code by SMS to'}{' '}
+        <span className="font-bold" dir="ltr" style={{ color:C.text }}>+974 {phone}</span>
+      </p>
+      <div>
+        <label className={labelCls} style={{ color:'rgba(114,47,55,0.75)' }}>{isRtl ? 'رمز التحقق' : 'Verification code'}</label>
+        <input type="text" inputMode="numeric" autoComplete="one-time-code" autoFocus required value={code}
+          onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,8))} placeholder="••••••"
+          className={`${C.inputCls} text-center tracking-[0.4em] font-mono`} style={inp} dir="ltr" onFocus={focus} onBlur={blur}/>
+      </div>
+      {errorBox}
+      {submitBtn(isRtl ? 'تأكيد' : 'Confirm')}
+      <div className="flex items-center justify-between text-sm">
+        <button type="button" onClick={()=>{ setStep('phone'); setError(''); setCode(''); }} className="font-bold underline" style={{ color:C.muted }}>
+          {isRtl ? 'تغيير الرقم' : 'Change number'}
+        </button>
+        <button type="button" onClick={resend} disabled={wait > 0 || loading} className="font-bold underline disabled:opacity-50 disabled:no-underline" style={{ color:'#722F37' }}>
+          {wait > 0 ? (isRtl ? `إعادة الإرسال بعد ${wait} ثانية` : `Resend in ${wait}s`) : (isRtl ? 'إعادة إرسال الرمز' : 'Resend code')}
+        </button>
+      </div>
+    </form>
+  );
+
+  if (step === 'name') return (
+    <form onSubmit={submitName} className="space-y-3">
+      <p className="text-sm text-center" style={{ color:C.muted }}>
+        {isRtl ? 'لا يوجد حساب بهذا الرقم بعد. أدخل اسمك لإنشاء حساب جديد.' : 'No account uses this number yet. Enter your name to create one.'}
+      </p>
+      <div>
+        <label className={labelCls} style={{ color:'rgba(114,47,55,0.75)' }}>{tr.fullName}</label>
+        <input type="text" required autoFocus value={fullName} onChange={e=>setFullName(e.target.value)} placeholder={tr.fullNamePh}
+          className={C.inputCls} style={inp} onFocus={focus} onBlur={blur}/>
+      </div>
+      <div>
+        <label className={labelCls} style={{ color:'rgba(114,47,55,0.75)' }}>{isRtl?'كود الدعوة':'Referral Code'} ({isRtl?'اختياري':'optional'})</label>
+        <input type="text" value={referral} onChange={e=>setReferral(e.target.value.toUpperCase())} className={C.inputCls} style={inp} dir="ltr" onFocus={focus} onBlur={blur}/>
+      </div>
+      {errorBox}
+      {submitBtn(isRtl ? 'إرسال رمز التحقق' : 'Send verification code')}
+      <div className="text-center">
+        <button type="button" onClick={()=>{ setStep('phone'); setError(''); }} className="text-sm font-bold underline" style={{ color:C.muted }}>
+          {isRtl ? 'تغيير الرقم' : 'Change number'}
+        </button>
+      </div>
+    </form>
+  );
+
+  return (
+    <form onSubmit={submitPhone} className="space-y-3">
+      <div>
+        <label className={labelCls} style={{ color:'rgba(114,47,55,0.75)' }}>{tr.phone}</label>
+        <div className="flex gap-2">
+          <div className="flex items-center px-3 rounded-xl text-sm font-mono whitespace-nowrap" style={{ background:C.input, border:`1px solid ${C.border}`, color:C.muted }}>+974</div>
+          <input type="tel" required value={phone} onChange={e=>{ setPhone(e.target.value.replace(/\D/g,'').slice(0,8)); setEmailOnly(false); }}
+            placeholder="XXXXXXXX" className={`${C.inputCls} flex-1`} style={inp} dir="ltr" onFocus={focus} onBlur={blur}/>
+        </div>
+        <p className="text-xs mt-1.5" style={{ color:C.muted }}>
+          {isRtl ? 'سنرسل إليك رمز تحقق برسالة نصية، دون الحاجة إلى كلمة مرور.' : "We'll text you a verification code — no password needed."}
+        </p>
+      </div>
+      {emailOnly && (
+        <div className="rounded-xl px-3 py-3 space-y-2 text-center" style={{ background:'rgba(114,47,55,0.08)', border:'1px solid rgba(114,47,55,0.25)' }}>
+          <p className="text-sm font-semibold" style={{ color:'#722F37' }}>
+            {isRtl
+              ? 'هذا الرقم مسجَّل في حساب يستخدم البريد الإلكتروني. يُرجى تسجيل الدخول بالبريد الإلكتروني مرة واحدة، ثم تأكيد رقم جوالك من صفحة «حسابي»، وبعدها يمكنك الدخول برقم الجوال إلى الحساب نفسه.'
+              : 'This number belongs to an account that uses email. Please sign in with your email once, then confirm your phone number from "My Account" — after that you can sign in with your phone to the same account.'}
+          </p>
+          <button type="button" onClick={onUseEmail} className="text-sm font-black underline" style={{ color:'#722F37' }}>
+            {isRtl ? 'تسجيل الدخول بالبريد الإلكتروني' : 'Sign in with email'}
+          </button>
+        </div>
+      )}
+      {errorBox}
+      {submitBtn(isRtl ? 'متابعة' : 'Continue')}
+    </form>
+  );
+}
+
+// ── "Confirm your phone to sign in with it" on the account page. Adds the
+// number to the signed-in account (Supabase phone_change + SMS code), so a
+// later phone sign-in opens this same account.
+function PhoneConfirmBox({ profile, user, isRtl }) {
+  const [step, setStep] = useState('idle'); // idle | code | done
+  const [code, setCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait(w => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+  const p = profile?.phone_number;
+  if (!p || !/^\d{8}$/.test(p)) return null;
+  if (step !== 'done' && user?.phone === `974${p}`) return null;
+  const e164 = `+974${p}`;
+  const fallback = isRtl ? 'حدث خطأ، يُرجى المحاولة مرة أخرى' : 'Something went wrong — please try again';
+
+  const send = async () => {
+    if (loading || wait > 0) return;
+    setError(''); setLoading(true);
+    try {
+      const { data: taken } = await supabase.rpc('phone_login_status', { p_phone: p });
+      if (taken === 'linked') throw new Error(isRtl ? 'رقم الجوال هذا مرتبط بحساب آخر، يُرجى التواصل مع خدمة العملاء' : 'This number is linked to another account — please contact customer service');
+      const { error: uErr } = await supabase.auth.updateUser({ phone: e164 });
+      if (uErr) throw uErr;
+      setCode(''); setStep('code'); setWait(60);
+    } catch (err) { setError(authErrorText(err?.message, isRtl, fallback)); }
+    finally { setLoading(false); }
+  };
+  const verify = async e => {
+    e.preventDefault(); setError('');
+    if (code.length < 4) return;
+    setLoading(true);
+    try {
+      const { error: vErr } = await supabase.auth.verifyOtp({ phone: e164, token: code, type: 'phone_change' });
+      if (vErr) throw vErr;
+      setStep('done');
+    } catch (err) { setError(authErrorText(err?.message, isRtl, fallback)); }
+    finally { setLoading(false); }
+  };
+
+  const box = { background:`${C.gold}10`, border:`1px solid ${C.gold}40` };
+  if (step === 'done') return (
+    <div className="rounded-xl px-3 py-2.5 mt-2 text-sm font-semibold flex items-center gap-2" style={{ ...box, color:C.gold }}>
+      <CheckCircle2 size={16}/>{isRtl ? 'تم تأكيد رقم جوالك، ويمكنك الآن تسجيل الدخول به.' : 'Your phone number is confirmed — you can now sign in with it.'}
+    </div>
+  );
+  return (
+    <div className="rounded-xl px-3 py-3 mt-2 space-y-2" style={box}>
+      <p className="text-sm font-semibold" style={{ color:C.text }}>
+        {isRtl ? 'أكِّد رقم جوالك لتتمكّن من تسجيل الدخول به دون كلمة مرور.' : 'Confirm your phone number to sign in with it — no password needed.'}
+      </p>
+      {step === 'code' ? (
+        <form onSubmit={verify} className="space-y-2">
+          <p className="text-xs" style={{ color:C.muted }}>
+            {isRtl ? 'أرسلنا رمز التحقق إلى' : 'We sent a code to'} <span dir="ltr" className="font-bold">+974 {p}</span>
+          </p>
+          <div className="flex gap-2">
+            <input type="text" inputMode="numeric" autoComplete="one-time-code" autoFocus value={code}
+              onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,8))} placeholder="••••••" dir="ltr"
+              className={`flex-1 px-3 py-2.5 rounded-xl text-sm text-center tracking-[0.3em] font-mono ${C.selectCls} outline-none`}
+              style={{ background:C.input, border:`1px solid ${C.border}` }}/>
+            <button type="submit" disabled={loading || code.length < 4}
+              className="px-4 rounded-xl text-sm font-black flex items-center gap-1.5 disabled:opacity-40" style={{ background:C.gold, color:C.btnTxt }}>
+              {loading && <Loader2 size={14} className="animate-spin"/>}{isRtl ? 'تأكيد' : 'Confirm'}
+            </button>
+          </div>
+          <button type="button" onClick={send} disabled={wait > 0 || loading} className="text-xs font-bold underline disabled:opacity-50 disabled:no-underline" style={{ color:C.gold }}>
+            {wait > 0 ? (isRtl ? `إعادة الإرسال بعد ${wait} ثانية` : `Resend in ${wait}s`) : (isRtl ? 'إعادة إرسال الرمز' : 'Resend code')}
+          </button>
+        </form>
+      ) : (
+        <button type="button" onClick={send} disabled={loading}
+          className="px-4 py-2 rounded-xl text-sm font-black flex items-center gap-1.5 disabled:opacity-50" style={{ background:C.gold, color:C.btnTxt }}>
+          {loading && <Loader2 size={14} className="animate-spin"/>}{isRtl ? 'إرسال رمز التحقق' : 'Send verification code'}
+        </button>
+      )}
+      {error && <p className="text-xs font-semibold" style={{ color:'#f87171' }}>{error}</p>}
+    </div>
+  );
+}
+
 function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferralCode }) {
   const [email, setEmail]         = useState(() => localStorage.getItem('sndk_saved_email') || '');
   // "Remember me" only remembers the email (a low-risk convenience) — the
@@ -13253,6 +13521,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
   const [foundEmail, setFoundEmail] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [emailExists, setEmailExists] = useState(false);
+  const [method, setMethod] = useState('email'); // 'email' | 'phone'
   const isSignUp = mode === 'signup';
   const emailSuggestion = isSignUp ? emailTypoSuggestion(email) : null;
   // Resend the confirmation email (signup done screen, or a sign-in that
@@ -13487,6 +13756,20 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
 
         ) : (
           /* ── Sign In / Sign Up Form ── */
+          <div className="space-y-4">
+          <div className="grid grid-cols-2 rounded-xl overflow-hidden" style={{ border:'1px solid rgba(114,47,55,0.30)' }}>
+            {[['email', isRtl ? 'البريد الإلكتروني' : 'Email'], ['phone', isRtl ? 'رقم الجوال' : 'Phone number']].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => { setMethod(k); setError(''); }}
+                className="py-2.5 text-sm font-bold transition-all"
+                style={method===k ? { background:'#722F37', color:'#ffffff' } : { background:'#FFCB74', color:'#111111' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {method === 'phone' ? (
+            <PhoneOtpAuth isRtl={isRtl} tr={tr} onSuccess={onSuccess} initialReferralCode={initialReferralCode}
+              onUseEmail={() => { setMethod('email'); setMode('signin'); setError(''); }}/>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             {isSignUp && (
               <>
@@ -13574,6 +13857,8 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
               </button>
             </div>
           </form>
+          )}
+          </div>
         )}
       </div>
     </div>
