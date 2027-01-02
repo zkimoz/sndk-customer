@@ -11069,7 +11069,7 @@ function ProfileView({ lang, tr, isRtl, profile, user, onBook, goServices, onPro
                 <span className="text-sm font-semibold" style={{ color:pc.txt }}>{value}</span>
               </div>
             ))}
-            <PhoneConfirmBox profile={profile} user={user} isRtl={isRtl}/>
+            {PHONE_LOGIN_ENABLED && <PhoneConfirmBox profile={profile} user={user} isRtl={isRtl}/>}
             {profileMsg && <p className="text-xs pt-1 font-semibold" style={{ color:pc.fg }}>{profileMsg}</p>}
           </div>
         )}
@@ -13239,6 +13239,10 @@ function emailTypoSuggestion(email) {
 //   email_only → an email account lists this number but never confirmed it:
 //                sign in by email once and confirm it from the account page,
 //                so the same account is used (never a duplicate).
+// Phone sign-in is switched off until Twilio's compliance profile is approved
+// (unapproved accounts can only text verified caller IDs). Flip to true to bring it back.
+const PHONE_LOGIN_ENABLED = false;
+
 function PhoneOtpAuth({ isRtl, tr, onSuccess, onUseEmail, initialReferralCode }) {
   const [step, setStep] = useState('phone'); // 'phone' | 'name' | 'code'
   const [phone, setPhone] = useState('');
@@ -13757,7 +13761,7 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
         ) : (
           /* ── Sign In / Sign Up Form ── */
           <div className="space-y-4">
-          <div className="grid grid-cols-2 rounded-xl overflow-hidden" style={{ border:'1px solid rgba(114,47,55,0.30)' }}>
+          {PHONE_LOGIN_ENABLED && <div className="grid grid-cols-2 rounded-xl overflow-hidden" style={{ border:'1px solid rgba(114,47,55,0.30)' }}>
             {[['email', isRtl ? 'البريد الإلكتروني' : 'Email'], ['phone', isRtl ? 'رقم الجوال' : 'Phone number']].map(([k, label]) => (
               <button key={k} type="button" onClick={() => { setMethod(k); setError(''); }}
                 className="py-2.5 text-sm font-bold transition-all"
@@ -13765,8 +13769,8 @@ function AuthModal({ mode, setMode, tr, isRtl, reason, onSuccess, initialReferra
                 {label}
               </button>
             ))}
-          </div>
-          {method === 'phone' ? (
+          </div>}
+          {PHONE_LOGIN_ENABLED && method === 'phone' ? (
             <PhoneOtpAuth isRtl={isRtl} tr={tr} onSuccess={onSuccess} initialReferralCode={initialReferralCode}
               onUseEmail={() => { setMethod('email'); setMode('signin'); setError(''); }}/>
           ) : (
